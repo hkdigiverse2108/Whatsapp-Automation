@@ -9,3 +9,5 @@ pandas==2.2.3
 tzdata==2025.2
 pytest==8.3.5
 httpx==0.28.1
+
+pymongo>=4.6.0
