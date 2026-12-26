@@ -13,9 +13,13 @@ import { LogsPage } from './pages/LogsPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { HelpPage } from './pages/HelpPage';
+import { AuthPage } from './pages/AuthPage';
+import { AdminDashboardPage } from './pages/AdminDashboardPage';
 
 const AppInner: React.FC = () => {
   const { notify } = useToast();
+  const [authUser, setAuthUser] = useState<any | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
   const [page, setPage] = useState<PageId>('dashboard');
   const [batchNavOpts, setBatchNavOpts] = useState<{ campaignId?: number; batchId?: number }>({});
   const [darkMode, setDarkMode] = useState(false);
@@ -25,6 +29,14 @@ const AppInner: React.FC = () => {
   const [refreshTick, setRefreshTick] = useState(0);
 
   const loadBootstrap = useCallback(async () => {
+    try {
+      const meRes = await api.get<{ user: any }>('/auth/me');
+      setAuthUser(meRes.user);
+    } catch {
+      setAuthUser(null);
+    } finally {
+      setAuthChecked(true);
+    }
     try {
       const [s, wa] = await Promise.all([
         api.get<AppSettings>('/settings'),

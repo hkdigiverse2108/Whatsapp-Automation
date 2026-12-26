@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from app.config import settings
 from app.database import SessionLocal
 from app.migrations import run_migrations
-from app.routes import batches, campaigns, contacts, dashboard, reports, settings as settings_route, templates, whatsapp
+from app.routes import admin, auth, batches, campaigns, contacts, dashboard, reports, settings as settings_route, templates, user, whatsapp
 from app.services.backup_service import create_backup
 from app.services.settings_service import get_setting
 
@@ -75,6 +75,9 @@ async def global_exception_handler(_request: Request, exc: Exception):
 
 
 # Register internal API routers
+app.include_router(auth.router, prefix="/api")
+app.include_router(user.router, prefix="/api")
+app.include_router(admin.router, prefix="/api")
 app.include_router(dashboard.router)
 app.include_router(whatsapp.router)
 app.include_router(contacts.router)

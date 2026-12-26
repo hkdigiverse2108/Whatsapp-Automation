@@ -49,7 +49,7 @@ if not exist "backend\venv\Scripts\python.exe" (
 
 :: Check if required Python libraries are installed; install if missing
 echo [3/3] Checking required Python libraries...
-"backend\venv\Scripts\python.exe" -c "import fastapi, uvicorn, sqlalchemy, openpyxl" >nul 2>&1
+"backend\venv\Scripts\python.exe" -c "import fastapi, uvicorn, sqlalchemy, openpyxl, bcrypt, pymongo" >nul 2>&1
 if errorlevel 1 (
     echo [3/3] Downloading and installing required libraries... Please wait.
     "backend\venv\Scripts\python.exe" -m pip install --upgrade pip

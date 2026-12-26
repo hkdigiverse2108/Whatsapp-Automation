@@ -113,10 +113,47 @@ def _seed_defaults(db: Session) -> None:
             )
 
 
+def _ensure_columns() -> None:
+    """Idempotently add new columns to existing SQLite tables if missing."""
+    from sqlalchemy import text
+
+    alter_statements = [
+        ("users", "workspace_id", "INTEGER"),
+        ("users", "full_name", "VARCHAR(120) DEFAULT '' NOT NULL"),
+        ("users", "company_name", "VARCHAR(160) DEFAULT '' NOT NULL"),
+        ("users", "mobile_number", "VARCHAR(30)"),
+        ("users", "password_hash", "VARCHAR(255) DEFAULT '' NOT NULL"),
+        ("users", "account_status", "VARCHAR(30) DEFAULT 'active' NOT NULL"),
+        ("users", "must_change_password", "BOOLEAN DEFAULT 0 NOT NULL"),
+        ("users", "avatar_filename", "VARCHAR(255)"),
+        ("users", "company_logo_filename", "VARCHAR(255)"),
+        ("users", "email_verified_at", "DATETIME"),
+        ("users", "last_login_at", "DATETIME"),
+        ("whatsapp_sessions", "workspace_id", "INTEGER"),
+        ("contacts", "workspace_id", "INTEGER"),
+        ("contact_groups", "workspace_id", "INTEGER"),
+        ("consent_records", "workspace_id", "INTEGER"),
+        ("suppression_list", "workspace_id", "INTEGER"),
+        ("import_history", "workspace_id", "INTEGER"),
+        ("message_templates", "workspace_id", "INTEGER"),
+        ("campaigns", "workspace_id", "INTEGER"),
+        ("batches", "workspace_id", "INTEGER"),
+        ("daily_usage", "workspace_id", "INTEGER"),
+        ("activity_logs", "workspace_id", "INTEGER"),
+        ("backup_history", "workspace_id", "INTEGER"),
+    ]
+    with database.engine.begin() as conn:
+        for table, col, col_def in alter_statements:
+            existing = {row[1] for row in conn.execute(text(f"PRAGMA table_info({table})")).fetchall()}
+            if existing and col not in existing:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {col_def}"))
+
+
 def run_migrations() -> None:
     """Create schema and apply idempotent versioned migrations."""
     settings.ensure_storage_dirs()
     Base.metadata.create_all(bind=database.engine)
+    _ensure_columns()
 
     with SessionLocal() as db:
         applied = {m.version for m in db.scalars(select(SchemaMigration)).all()}
