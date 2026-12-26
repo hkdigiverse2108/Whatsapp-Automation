@@ -3,6 +3,7 @@ __pycache__/
 *.py[cod]
 *.pyo
 backend/venv/
+*.tsbuildinfo
 .pytest_cache/
 *.egg-info/
 
