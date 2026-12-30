@@ -1,5 +1,6 @@
-import React, { useEffect } from 'react';
-import { X } from 'lucide-react';
+import { createPortal } from "react-dom";
+import React, { useEffect } from "react";
+import { X } from "lucide-react";
 
 interface ModalProps {
   open: boolean;
@@ -15,24 +16,25 @@ export const Modal: React.FC<ModalProps> = ({
   onClose,
   title,
   subtitle,
-  maxWidth = 'max-w-lg',
+  maxWidth = "max-w-lg",
   children,
 }) => {
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === "Escape") onClose();
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
 
   if (!open) return null;
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-[2px] p-4"
       onClick={onClose}
+      aria-label={title}
       role="dialog"
       aria-modal="true"
     >
@@ -42,8 +44,14 @@ export const Modal: React.FC<ModalProps> = ({
       >
         <div className="flex items-start justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800">
           <div>
-            <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">{title}</h3>
-            {subtitle && <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{subtitle}</p>}
+            <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+              {title}
+            </h3>
+            {subtitle && (
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                {subtitle}
+              </p>
+            )}
           </div>
           <button
             type="button"
@@ -56,7 +64,8 @@ export const Modal: React.FC<ModalProps> = ({
         </div>
         <div className="px-6 py-5 overflow-y-auto flex-1">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 };
 
@@ -77,23 +86,30 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   onConfirm,
   title,
   description,
-  confirmLabel = 'Confirm',
+  confirmLabel = "Confirm",
   danger = false,
   loading = false,
 }) => (
   <Modal open={open} onClose={onClose} title={title} maxWidth="max-w-md">
-    <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">{description}</p>
+    <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+      {description}
+    </p>
     <div className="flex justify-end gap-2.5 mt-6">
-      <button type="button" onClick={onClose} className="hk-btn-secondary" disabled={loading}>
+      <button
+        type="button"
+        onClick={onClose}
+        className="hk-btn-secondary"
+        disabled={loading}
+      >
         Cancel
       </button>
       <button
         type="button"
         onClick={onConfirm}
-        className={danger ? 'hk-btn-danger' : 'hk-btn-primary'}
+        className={danger ? "hk-btn-danger" : "hk-btn-primary"}
         disabled={loading}
       >
-        {loading ? 'Processing...' : confirmLabel}
+        {loading ? "Processing..." : confirmLabel}
       </button>
     </div>
   </Modal>

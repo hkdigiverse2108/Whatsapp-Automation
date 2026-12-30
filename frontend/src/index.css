@@ -7,7 +7,12 @@
   body,
   #root {
     min-height: 100%;
-    font-family: 'Inter', 'Manrope', system-ui, -apple-system, sans-serif;
+    font-family:
+      "Inter",
+      "Manrope",
+      system-ui,
+      -apple-system,
+      sans-serif;
   }
 }
 

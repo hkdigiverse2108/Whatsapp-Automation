@@ -1,0 +1,4 @@
+*
+!*.cjs
+!package*.json
+!Dockerfile

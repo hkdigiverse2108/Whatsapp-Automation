@@ -1,269 +1,323 @@
-"""Authentication routes for HK Connect."""
-
-from __future__ import annotations
-
-import secrets
 from datetime import timedelta
-
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from email.message import EmailMessage
+import html, hmac, hashlib, re, secrets, smtplib, ssl
+from functools import lru_cache
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy.orm import Session
+from pymongo import ReturnDocument
+import bcrypt
+from app.config import settings
+from app.services.access import invalidate
+from app.database import Workspace, col, check, now, stamp
 
-from app.database import get_db
-from app.models.models import (
-    AuthenticationSession,
-    LoginAttempt,
-    Notification,
-    PasswordResetToken,
-    User,
-    Workspace,
-)
-from app.services.auth_service import (
-    SESSION_COOKIE_NAME,
-    check_rate_limit,
-    create_session,
-    create_user_with_workspace,
-    get_optional_user,
-    hash_password,
-    hash_token,
-    require_current_user,
-    utcnow,
-    verify_password,
-)
-from app.services.settings_service import get_setting
-
-router = APIRouter(prefix="/auth", tags=["auth"])
+router = APIRouter(prefix="/auth")
+COOKIE = "hk_session"
 
 
-class RegisterRequest(BaseModel):
-    full_name: str = Field(min_length=2, max_length=120)
-    company_name: str = Field(default="", max_length=160)
-    email: EmailStr
-    mobile_number: str = Field(default="", max_length=30)
-    password: str = Field(min_length=8, max_length=128)
-    confirm_password: str = Field(min_length=8, max_length=128)
-    accept_terms: bool = True
+def digest(s):
+    return hashlib.sha256(s.encode()).hexdigest()
 
 
-class LoginRequest(BaseModel):
-    email: EmailStr
-    password: str = Field(min_length=1, max_length=128)
-    remember_me: bool = False
-
-
-class ForgotPasswordRequest(BaseModel):
-    email: EmailStr
-
-
-class ResetPasswordRequest(BaseModel):
-    token: str
-    new_password: str = Field(min_length=8, max_length=128)
-    confirm_password: str = Field(min_length=8, max_length=128)
-
-
-class ChangePasswordRequest(BaseModel):
-    current_password: str
-    new_password: str = Field(min_length=8, max_length=128)
-    confirm_password: str = Field(min_length=8, max_length=128)
-
-
-def _serialize_user(db: Session, user: User) -> dict:
-    ws = db.get(Workspace, user.workspace_id) if user.workspace_id else None
-    return {
-        "id": user.id,
-        "workspace_id": user.workspace_id,
-        "workspace_uuid": ws.uuid if ws else None,
-        "full_name": user.full_name or user.display_name,
-        "company_name": user.company_name,
-        "email": user.email,
-        "mobile_number": user.mobile_number,
-        "role": user.role,
-        "account_status": user.account_status,
-        "must_change_password": user.must_change_password,
-        "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
-    }
-
-
-@router.post("/register", status_code=201)
-def register(payload: RegisterRequest, db: Session = Depends(get_db)):
-    if not payload.accept_terms:
-        raise HTTPException(422, "You must accept the Terms and Privacy Policy.")
-    if payload.password != payload.confirm_password:
-        raise HTTPException(422, "Passwords do not match.")
-
-    reg_enabled = bool(get_setting(db, "registration_enabled", True))
-    if not reg_enabled:
-        raise HTTPException(403, "New registrations are currently disabled by the administrator.")
-
-    email_norm = payload.email.lower().strip()
-    if db.query(User).filter(User.email == email_norm).first():
-        raise HTTPException(409, "An account with this email already exists.")
-
-    approval_required = bool(get_setting(db, "require_admin_approval", False))
-    status = "pending_approval" if approval_required else "active"
-
-    # First user in a fresh system becomes super_admin automatically; all others are standard_user
-    is_first_user = db.query(User).count() == 0
-    role = "super_admin" if is_first_user else "standard_user"
-    if is_first_user:
-        status = "active"
-
-    user = create_user_with_workspace(
-        db,
-        full_name=payload.full_name,
-        company_name=payload.company_name,
-        email=email_norm,
-        mobile_number=payload.mobile_number,
-        password=payload.password,
-        role=role,
-        account_status=status,
+def strong(p):
+    check(
+        12 <= len(p) <= 72
+        and all(re.search(x, p) for x in ["[a-z]", "[A-Z]", "[0-9]", r"[^a-zA-Z0-9]"])
+        and re.fullmatch("[!-~]+", p),
+        "Use 12–72 visible ASCII characters with uppercase, lowercase, a number and a symbol.",
     )
-    db.commit()
+    return bcrypt.hashpw(p.encode(), bcrypt.gensalt(rounds=12)).decode()
+
+
+@lru_cache
+def timing_hash():
+    return strong("X5!" + secrets.token_hex(18) + "z")
+
+
+def public(u):
     return {
-        "message": "Account created. Pending administrator approval." if status == "pending_approval" else "Account created successfully.",
-        "user": _serialize_user(db, user),
+        k: v
+        for k, v in u.items()
+        if k not in ("_id", "password_hash", "prefs", "writes")
     }
+
+
+def token(req):
+    return digest(req.cookies.get(COOKIE, ""))
+
+
+def current(req):
+    s = col("sessions").find_one({"_id": token(req), "expires": {"$gt": now()}})
+    u = s and col("users").find_one(
+        {"id": s["user_id"], "version": s["version"], "account_status": "active"}
+    )
+    check(u, "Please sign in again.", 401)
+    workspace = req.headers.get("x-hk-workspace")
+    check(
+        not workspace or workspace == u["workspace_uuid"],
+        "Account changed. Sign in again.",
+        401,
+    )
+    req.state.expires = s["expires"]
+    req.state.user = u
+    return u
+
+
+def require_current_user(request: Request):
+    user = current(request)
+    db = Workspace(user)
+    parts = request.url.path.split("/")[2:]
+    key = parts[0]
+    feature = {
+        "activity-logs": "logs",
+        "groups": "contacts",
+        "imports": "contacts",
+        "backups": "settings",
+    }.get(key, key)
+    if key == "whatsapp" and parts[1] not in ("connect", "disconnect", "status"):
+        feature = "inbox"
+    if key == "whatsapp" and parts[1] == "status" and db.allowed("inbox"):
+        return
+    if key == "settings" and request.method == "GET":
+        return
+    if key == "theme":
+        return
+    check(db.allowed(feature), "This feature is disabled by your super admin.", 403)
+
+
+def require_super_admin(request: Request):
+    check(current(request)["role"] == "super_admin", "Super admin only.", 403)
+
+
+def throttle(key, seconds, limit):
+    n = now()
+    r = col("rates").find_one_and_update(
+        {"_id": digest(key + ":" + str(int(n.timestamp()) // seconds))},
+        {
+            "$inc": {"n": 1},
+            "$setOnInsert": {"expires": n + timedelta(seconds=seconds * 2)},
+        },
+        upsert=True,
+        return_document=ReturnDocument.AFTER,
+    )
+    check(r["n"] <= limit, "Too many attempts. Please wait and try again.", 429)
+
+
+def mail(u, code):
+    m = EmailMessage()
+    m["From"] = settings.smtp_from
+    m["To"] = u["email"]
+    m["Subject"] = "Your HK Connect sign-in code"
+    m.set_content(
+        f"Your HK Connect code is {code}. It expires in 5 minutes. Never share your code."
+    )
+    m.add_alternative(
+        f"""<div style="background:#eef5f4;padding:28px 12px;font:15px Arial;color:#163232">
+    <div style="max-width:460px;margin:auto;background:white;border-radius:18px;overflow:hidden">
+    <div style="background:#075e54;color:white;font-size:20px;font-weight:bold;padding:22px 30px">HK Connect</div>
+    <div style="padding:26px 30px"><h2 style="margin:0 0 18px">Verify your sign-in</h2>
+    <p>Hello {html.escape(u["full_name"])},</p><p>Enter this code to open your workspace.</p>
+    <div style="background:#e2f7f0;color:#036854;border-radius:12px;font:bold 32px monospace;letter-spacing:6px;padding:18px;text-align:center">{code}</div>
+    <p>Expires in <b>5 minutes</b>. Use it once and keep it private.</p>
+    <hr style="border:0;border-top:1px solid #dde6e5;margin:22px 0">
+    <small style="color:#546664">Didn't request this? Change your password and contact your administrator. Our team will never ask for a code.</small></div></div></div>""",
+        subtype="html",
+    )
+    ctx = ssl.create_default_context()
+    smtp = smtplib.SMTP_SSL if settings.smtp_ssl else smtplib.SMTP
+    with smtp(
+        settings.smtp_host,
+        settings.smtp_port,
+        timeout=15,
+        **({"context": ctx} if settings.smtp_ssl else {}),
+    ) as s:
+        if not settings.smtp_ssl:
+            s.starttls(context=ctx)
+        if settings.smtp_username:
+            s.login(settings.smtp_username, settings.smtp_password)
+        s.send_message(m)
+
+
+def otp_hash(challenge, code):
+    return hmac.digest(
+        settings.otp_secret.encode(), (challenge + code).encode(), "sha256"
+    ).hex()
+
+
+class Login(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=1, max_length=72)
+
+
+class Verify(BaseModel):
+    challenge: str = Field(pattern=r"^[\w-]{43}$")
+    code: str = Field(pattern=r"^[0-9]{6}$")
 
 
 @router.post("/login")
-def login(payload: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
-    email_norm = payload.email.lower().strip()
-    ip_addr = request.client.host if request.client else ""
-    check_rate_limit(db, email_norm, ip_addr)
-
-    user = db.query(User).filter(User.email == email_norm).first()
-    if not user or not verify_password(payload.password, user.password_hash):
-        db.add(LoginAttempt(email=email_norm, ip_address=ip_addr, succeeded=False))
-        db.commit()
-        raise HTTPException(401, "Invalid email or password.")
-
-    if user.account_status == "pending_approval":
-        raise HTTPException(403, "Your account is pending administrator approval.")
-    if user.account_status in ("suspended", "deactivated", "deleted"):
-        raise HTTPException(403, f"Your account is {user.account_status}. Please contact support.")
-
-    db.add(LoginAttempt(email=email_norm, ip_address=ip_addr, succeeded=True))
-    token = create_session(
-        db,
-        user,
-        user_agent=request.headers.get("User-Agent", ""),
-        ip_address=ip_addr,
-        remember_me=payload.remember_me,
+def login(data: Login, request: Request):
+    email = data.email.lower()
+    throttle("account:" + email, 600, 10)
+    throttle("ip:" + request.client.host, 60, 80)
+    u = col("users").find_one({"email": email})
+    valid = bcrypt.checkpw(
+        data.password.encode()[:72],
+        (u["password_hash"] if u else timing_hash()).encode(),
     )
-    db.commit()
+    check(
+        valid
+        and len(data.password.encode()) <= 72
+        and u
+        and u["account_status"] == "active",
+        "Invalid credentials or account disabled.",
+        401,
+    )
+    throttle("mail:" + email, 60, 2)
+    challenge = secrets.token_urlsafe(32)
+    code = f"{secrets.randbelow(1000000):06d}"
+    record = dict(
+        _id=u["id"],
+        challenge=challenge,
+        user_id=u["id"],
+        version=u["version"],
+        expires=now() + timedelta(minutes=5),
+        attempts=0,
+        proof=otp_hash(challenge, code),
+    )
+    col("otp").replace_one({"_id": u["id"]}, record, upsert=True)
+    try:
+        mail(u, code)
+    except (OSError, ValueError, smtplib.SMTPException):
+        col("otp").delete_one({"challenge": challenge})
+        raise HTTPException(
+            503, "Could not deliver a code. Check the email configuration."
+        )
+    return {"challenge": challenge, "expires_in": 300}
 
+
+@router.post("/verify")
+def verify(data: Verify, response: Response, request: Request):
+    throttle("verify:" + request.client.host, 60, 100)
+    query = {
+        "challenge": data.challenge,
+        "expires": {"$gt": now()},
+        "attempts": {"$lt": 5},
+    }
+    r = col("otp").find_one_and_update(query, {"$inc": {"attempts": 1}})
+    msg = "Code invalid or expired. Request another code after five attempts."
+    check(
+        r and hmac.compare_digest(r["proof"], otp_hash(data.challenge, data.code)),
+        msg,
+        401,
+    )
+    check(
+        col("otp")
+        .delete_one(
+            {"_id": r["_id"], "challenge": data.challenge, "expires": {"$gt": now()}}
+        )
+        .deleted_count,
+        msg,
+        401,
+    )
+    u = col("users").find_one_and_update(
+        {"id": r["user_id"], "version": r["version"], "account_status": "active"},
+        {"$set": {"last_login_at": stamp()}},
+        return_document=ReturnDocument.AFTER,
+    )
+    check(u, msg, 401)
+    # Absolute lifetime from OTP verification, never extended by activity.
+    seconds = 5 * 3600 if u["role"] == "super_admin" else 12 * 3600
+    issued = now()
+    raw = secrets.token_urlsafe(32)
+    col("sessions").delete_one({"_id": token(request)})
+    col("sessions").insert_one(
+        dict(
+            _id=digest(raw),
+            user_id=u["id"],
+            version=u["version"],
+            issued=issued,
+            expires=issued + timedelta(seconds=seconds),
+        )
+    )
+    Workspace(u).log("system", "login", "Signed in with email verification")
     response.set_cookie(
-        key=SESSION_COOKIE_NAME,
-        value=token,
+        COOKIE,
+        raw,
         httponly=True,
+        secure=settings.cookie_secure,
         samesite="lax",
-        max_age=30 * 86400 if payload.remember_me else 86400,
+        max_age=seconds,
     )
-    return {"user": _serialize_user(db, user), "token": token}
-
-
-@router.post("/logout")
-def logout(request: Request, response: Response, db: Session = Depends(get_db)):
-    raw_token = request.cookies.get(SESSION_COOKIE_NAME)
-    if raw_token:
-        sess = db.query(AuthenticationSession).filter(AuthenticationSession.token_hash == hash_token(raw_token)).first()
-        if sess:
-            sess.revoked_at = utcnow()
-            db.commit()
-    response.delete_cookie(SESSION_COOKIE_NAME)
-    return {"ok": True}
+    return {"user": public(u)}
 
 
 @router.get("/me")
-def me(request: Request, db: Session = Depends(get_db)):
-    user = get_optional_user(request, db)
-    if not user:
-        raise HTTPException(401, "Not authenticated.")
-    return {"user": _serialize_user(db, user)}
-
-
-@router.post("/forgot-password")
-def forgot_password(payload: ForgotPasswordRequest, db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.email == payload.email.lower().strip()).first()
-    if user:
-        raw_token = secrets.token_urlsafe(32)
-        db.add(
-            PasswordResetToken(
-                user_id=user.id,
-                token_hash=hash_token(raw_token),
-                expires_at=utcnow() + timedelta(hours=1),
-            )
-        )
-        db.commit()
+def me(request: Request):
+    u = current(request)
     return {
-        "message": "If an account with that email exists, a password reset request has been recorded. Contact your administrator if SMTP is not configured."
+        "user": public(u),
+        "remaining_ms": max(
+            0, int((request.state.expires - now()).total_seconds() * 1000)
+        ),
     }
 
 
-@router.post("/reset-password")
-def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db)):
-    if payload.new_password != payload.confirm_password:
-        raise HTTPException(422, "Passwords do not match.")
-    rec = (
-        db.query(PasswordResetToken)
-        .filter(
-            PasswordResetToken.token_hash == hash_token(payload.token),
-            PasswordResetToken.used_at.is_(None),
-        )
-        .first()
-    )
-    if not rec:
-        raise HTTPException(400, "Invalid or expired reset token.")
-    expires_at = rec.expires_at
-    if expires_at.tzinfo is None:
-        from datetime import timezone
-        expires_at = expires_at.replace(tzinfo=timezone.utc)
-    if expires_at < utcnow():
-        raise HTTPException(400, "Reset token has expired.")
+@router.get("/access")
+def access(request: Request):
+    u = current(request)
+    return {"revision": u["revision"], "id": u["id"]}
 
-    user = db.get(User, rec.user_id)
-    if not user:
-        raise HTTPException(404, "User not found.")
-    user.password_hash = hash_password(payload.new_password)
-    user.must_change_password = False
-    rec.used_at = utcnow()
-    db.query(AuthenticationSession).filter(AuthenticationSession.user_id == user.id).update({"revoked_at": utcnow()})
-    db.commit()
-    return {"message": "Password reset successfully."}
+
+@router.post("/logout")
+def logout(request: Request, response: Response):
+    session = col("sessions").find_one_and_delete({"_id": token(request)})
+    if session:
+        invalidate(session["user_id"])
+    response.delete_cookie(COOKIE)
+    return {"ok": True}
+
+
+def revoke(u, **changes):
+    result = col("users").update_one(
+        {"id": u["id"], "version": u["version"]},
+        {"$set": changes, "$inc": {"version": 1, "revision": 1}},
+    )
+    check(result.matched_count, "Account changed. Refresh.", 409)
+    invalidate(u["id"])
+    col("otp").delete_many({"user_id": u["id"], "version": u["version"]})
+    col("sessions").delete_many({"user_id": u["id"], "version": u["version"]})
+
+
+class Change(BaseModel):
+    current_password: str = Field(max_length=72)
+    new_password: str
+    confirm_password: str
 
 
 @router.post("/change-password")
-def change_password(
-    payload: ChangePasswordRequest,
-    request: Request,
-    user: User = Depends(require_current_user),
-    db: Session = Depends(get_db),
-):
-    if payload.new_password != payload.confirm_password:
-        raise HTTPException(422, "New passwords do not match.")
-    if not verify_password(payload.current_password, user.password_hash):
-        raise HTTPException(400, "Current password is incorrect.")
-
-    user.password_hash = hash_password(payload.new_password)
-    user.must_change_password = False
-    current_tok = request.cookies.get(SESSION_COOKIE_NAME)
-    current_hash = hash_token(current_tok) if current_tok else None
-    q = db.query(AuthenticationSession).filter(
-        AuthenticationSession.user_id == user.id,
-        AuthenticationSession.revoked_at.is_(None),
+def change(d: Change, request: Request):
+    u = current(request)
+    throttle("change:" + u["email"], 600, 6)
+    check(
+        len(d.current_password.encode()) <= 72
+        and bcrypt.checkpw(d.current_password.encode(), u["password_hash"].encode()),
+        "Incorrect current password.",
     )
-    if current_hash:
-        q = q.filter(AuthenticationSession.token_hash != current_hash)
-    q.update({"revoked_at": utcnow()})
-    if user.workspace_id:
-        db.add(
-            Notification(
-                workspace_id=user.workspace_id,
-                user_id=user.id,
-                title="Password Changed",
-                message="Your password was updated and other active sessions were signed out.",
-                category="security",
-            )
-        )
-    db.commit()
-    return {"message": "Password changed successfully."}
+    check(
+        d.new_password == d.confirm_password and d.new_password != d.current_password,
+        "Confirm a different new password.",
+    )
+    revoke(u, password_hash=strong(d.new_password))
+    Workspace(u).log("system", "password", "Password changed. Sessions revoked.")
+    return {"ok": True}
+
+
+@router.get("/events")
+def access_events(request: Request):
+    from fastapi.responses import StreamingResponse
+    from app.services.access import events
+
+    return StreamingResponse(
+        events(current(request), request.state.expires),
+        media_type="text/event-stream",
+        headers={"X-Accel-Buffering": "no"},
+    )

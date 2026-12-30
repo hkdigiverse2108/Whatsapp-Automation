@@ -1,68 +1,93 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { BarChart3, Download, Search } from 'lucide-react';
-import { api, downloadUrl, formatDateTime } from '../services/api';
-import { Campaign } from '../types';
-import { StatusBadge } from '../components/ui/StatusBadge';
-import { EmptyState } from '../components/ui/EmptyState';
+import { useLive } from "../services/live";
+import { cleanQuery, matches } from "../services/search";
+import React, { useCallback, useEffect, useState } from "react";
+import { BarChart3, Download, Search } from "lucide-react";
+import { api, downloadUrl, formatDateTime } from "../services/api";
+import { Campaign } from "../types";
+import { StatusBadge } from "../components/ui/StatusBadge";
+import { EmptyState } from "../components/ui/EmptyState";
+import { Select } from "../components/ui/Select";
 
-export const ReportsPage: React.FC<{ demoMode: boolean }> = ({ demoMode }) => {
+export const ReportsPage: React.FC = () => {
   const [rows, setRows] = useState<any[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
-  const [campaignId, setCampaignId] = useState('');
-  const [status, setStatus] = useState('all');
-  const [search, setSearch] = useState('');
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
+  const [campaignId, setCampaignId] = useState("");
+  const [status, setStatus] = useState("all");
+  const [search, setSearch] = useState("");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
 
   const buildQs = useCallback(() => {
-    const qs = new URLSearchParams({ demo: String(demoMode), status, search });
-    if (campaignId) qs.set('campaign_id', campaignId);
-    if (dateFrom) qs.set('date_from', dateFrom);
-    if (dateTo) qs.set('date_to', dateTo);
+    const qs = new URLSearchParams({ status, search });
+    if (campaignId) qs.set("campaign_id", campaignId);
+    if (dateFrom) qs.set("date_from", dateFrom);
+    if (dateTo) qs.set("date_to", dateTo);
     return qs;
-  }, [demoMode, status, search, campaignId, dateFrom, dateTo]);
+  }, [status, search, campaignId, dateFrom, dateTo]);
 
+  const [err, notice] = useState("");
+  const seq = React.useRef(0);
   const load = useCallback(async () => {
+    const n = ++seq.current;
+    notice("");
     const qs = buildQs();
-    qs.set('page', String(page));
-    qs.set('page_size', '50');
+    qs.set("page", String(page));
+    qs.set("page_size", "50");
     const [r, c] = await Promise.all([
       api.get<{ total: number; items: any[] }>(`/reports?${qs}`),
-      api.get<Campaign[]>(`/campaigns?demo=${demoMode}`),
+      api.get<Campaign[]>(`/campaigns`).catch(() => []),
     ]);
+    if (n !== seq.current) return;
     setRows(r.items);
     setTotal(r.total);
     setCampaigns(c);
-  }, [buildQs, page, demoMode]);
+  }, [buildQs, page]);
 
   useEffect(() => {
-    load().catch(() => {});
+    const timer = setTimeout(
+      () =>
+        load().catch((e) => {
+          notice(e.message);
+          setRows([]);
+          setTotal(0);
+        }),
+      200,
+    );
+    return () => {
+      seq.current++;
+      clearTimeout(timer);
+    };
   }, [load]);
 
-  const exportUrl = (fmt: 'xlsx' | 'csv') => {
+  useLive(() => {
+    void load().catch((e) => notice(e.message));
+  });
+  const exportUrl = (fmt: "xlsx" | "csv") => {
     const qs = buildQs();
-    qs.set('fmt', fmt);
+    qs.set("fmt", fmt);
     return downloadUrl(`/reports/export?${qs}`);
   };
 
   return (
     <div className="space-y-6">
+      {err && <p role="alert">{err}</p>}
       <div className="hk-card p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold">Reports & Export Center</h2>
             <p className="text-xs text-slate-500">
-              Prepared or opened messages are never represented as sent. Delivered/read status is never fabricated.
+              Prepared or opened messages are never represented as sent.
+              Delivered/read status is never fabricated.
             </p>
           </div>
           <div className="flex gap-2">
-            <a href={exportUrl('xlsx')} className="hk-btn-primary">
+            <a href={exportUrl("xlsx")} className="hk-btn-primary">
               <Download className="w-4 h-4" />
               Export Excel
             </a>
-            <a href={exportUrl('csv')} className="hk-btn-secondary">
+            <a href={exportUrl("csv")} className="hk-btn-secondary">
               <Download className="w-4 h-4" />
               Export CSV
             </a>
@@ -77,46 +102,68 @@ export const ReportsPage: React.FC<{ demoMode: boolean }> = ({ demoMode }) => {
               placeholder="Search contact / phone..."
               value={search}
               onChange={(e) => {
-                setSearch(e.target.value);
+                setSearch(cleanQuery(e.target.value));
                 setPage(1);
               }}
             />
           </div>
-          <select
-            className="hk-input"
+          <Select
             value={campaignId}
-            onChange={(e) => {
-              setCampaignId(e.target.value);
+            onChange={(val) => {
+              setCampaignId(val);
               setPage(1);
             }}
-          >
-            <option value="">All Campaigns</option>
-            {campaigns.map((c) => (
-              <option key={c.id} value={String(c.id)}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-          <select
-            className="hk-input"
+            options={[
+              { value: "", label: "All Campaigns" },
+              ...campaigns.map((c) => ({
+                value: String(c.id),
+                label: c.name,
+              })),
+            ]}
+          />
+          <Select
             value={status}
-            onChange={(e) => {
-              setStatus(e.target.value);
+            onChange={(val) => {
+              setStatus(val);
               setPage(1);
             }}
-          >
-            <option value="all">All Statuses</option>
-            <option value="pending">Pending</option>
-            <option value="prepared">Prepared</option>
-            <option value="awaiting_confirmation">Awaiting Confirmation</option>
-            <option value="confirmed_sent">Confirmed Sent</option>
-            <option value="failed">Failed</option>
-            <option value="needs_review">Needs Review</option>
-            <option value="skipped">Skipped</option>
-            <option value="opted_out">Opted Out</option>
-          </select>
-          <input type="date" className="hk-input" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
-          <input type="date" className="hk-input" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
+            options={[
+              { value: "all", label: "All Statuses" },
+              { value: "pending", label: "Pending" },
+              { value: "prepared", label: "Prepared" },
+              {
+                value: "awaiting_confirmation",
+                label: "Awaiting Confirmation",
+              },
+              { value: "confirmed_sent", label: "Confirmed Sent" },
+              { value: "failed", label: "Failed" },
+              { value: "needs_review", label: "Needs Review" },
+              { value: "skipped", label: "Skipped" },
+              { value: "opted_out", label: "Opted Out" },
+            ]}
+          />
+          <input
+            type="date"
+            className="hk-input"
+            aria-label="Planned from"
+            max={dateTo || undefined}
+            value={dateFrom}
+            onChange={(e) => {
+              setDateFrom(e.target.value);
+              setPage(1);
+            }}
+          />
+          <input
+            type="date"
+            className="hk-input"
+            aria-label="Planned through"
+            min={dateFrom || undefined}
+            value={dateTo}
+            onChange={(e) => {
+              setDateTo(e.target.value);
+              setPage(1);
+            }}
+          />
         </div>
       </div>
 
@@ -144,8 +191,12 @@ export const ReportsPage: React.FC<{ demoMode: boolean }> = ({ demoMode }) => {
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {rows.map((r) => (
                   <tr key={r.batch_contact_id}>
-                    <td className="px-4 py-3 font-medium whitespace-nowrap">{r.contact_name || '—'}</td>
-                    <td className="px-4 py-3 font-mono whitespace-nowrap">{r.phone}</td>
+                    <td className="px-4 py-3 font-medium whitespace-nowrap">
+                      {r.contact_name || "—"}
+                    </td>
+                    <td className="px-4 py-3 font-mono whitespace-nowrap">
+                      {r.phone}
+                    </td>
                     <td className="px-4 py-3 whitespace-nowrap">
                       <div className="font-medium">{r.campaign_name}</div>
                       <div className="text-slate-400">
@@ -161,7 +212,9 @@ export const ReportsPage: React.FC<{ demoMode: boolean }> = ({ demoMode }) => {
                     <td className="px-4 py-3 whitespace-nowrap text-slate-400">
                       {formatDateTime(r.confirmed_at)}
                     </td>
-                    <td className="px-4 py-3 max-w-xs text-slate-500">{r.error_reason || r.notes || '—'}</td>
+                    <td className="px-4 py-3 max-w-xs text-slate-500">
+                      {r.error_reason || r.notes || "—"}
+                    </td>
                   </tr>
                 ))}
               </tbody>

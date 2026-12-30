@@ -1,234 +1,197 @@
-"""Super Admin dashboard, user management, and global settings routes."""
+import base64, io, secrets
+from typing import Literal
+from PIL import Image, ImageOps
+from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel, Field, EmailStr
+from app.config import settings
+from app.database import Workspace, FEATURES, col, check, uid, stamp, search
+from app.routes.auth import strong, public, revoke, require_super_admin
+from app.utils.phone import normalize_phone
 
-from __future__ import annotations
-
-from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy.orm import Session
-
-from app.database import get_db
-from app.models.models import (
-    AccountLimit,
-    AdminAuditLog,
-    AuthenticationSession,
-    Campaign,
-    Contact,
-    Notification,
-    User,
-)
-from app.services.auth_service import create_user_with_workspace, require_super_admin, utcnow
-
-router = APIRouter(prefix="/admin", tags=["admin"])
+router = APIRouter(prefix="/admin", dependencies=[Depends(require_super_admin)])
 
 
-class AdminCreateUserRequest(BaseModel):
-    full_name: str = Field(min_length=2, max_length=120)
-    company_name: str = Field(default="", max_length=160)
+class Password(BaseModel):
+    password: str = Field(max_length=72)
+
+
+class Account(Password):
+    name: str = Field(min_length=1, max_length=80)
+    profile: str = Field(default="", max_length=2900000)
+    full_name: str = Field(min_length=1, max_length=120)
     email: EmailStr
-    mobile_number: str = Field(default="", max_length=30)
-    temporary_password: str = Field(min_length=8, max_length=128)
-    account_status: str = "active"
-    max_daily_limit: int = Field(default=100, ge=1, le=5000)
+    mobile_number: str = Field(max_length=35)
 
 
-class StatusUpdateRequest(BaseModel):
-    account_status: str
+class Status(BaseModel):
+    account_status: Literal["active", "suspended"]
 
 
-class LimitsUpdateRequest(BaseModel):
-    max_daily_limit: int = Field(ge=1, le=5000)
-    can_export: bool = True
-    can_auto_send: bool = True
-    can_use_demo: bool = True
+class Access(BaseModel):
+    features: list[str]
+    revision: int
 
 
-@router.get("/dashboard")
-def admin_dashboard(admin: User = Depends(require_super_admin), db: Session = Depends(get_db)):
-    users = db.query(User).filter(User.account_status != "deleted").all()
-    total_campaigns = db.query(Campaign).count()
-    active_campaigns = db.query(Campaign).filter(Campaign.status == "active").count()
-    total_contacts = db.query(Contact).count()
-    return {
-        "total_users": len(users),
-        "active_users": sum(1 for u in users if u.account_status == "active"),
-        "pending_approval_users": sum(1 for u in users if u.account_status == "pending_approval"),
-        "suspended_users": sum(1 for u in users if u.account_status == "suspended"),
-        "total_campaigns": total_campaigns,
-        "active_campaigns": active_campaigns,
-        "total_contacts": total_contacts,
-    }
+def avatar(value):
+    if not value:
+        return ""
+    try:
+        raw = base64.b64decode(value.split(",", 1)[1], validate=True)
+        with Image.open(io.BytesIO(raw), formats=["PNG", "JPEG", "WEBP"]) as im:
+            if im.width * im.height > 16000000:
+                raise ValueError()
+            icon = ImageOps.fit(ImageOps.exif_transpose(im).convert("RGB"), (144, 144))
+            out = io.BytesIO()
+            icon.save(out, "JPEG", quality=87)
+            return "data:image/jpeg;base64," + base64.b64encode(out.getvalue()).decode()
+    except Exception:
+        check(False, "Choose a PNG, JPEG or WebP image up to 2 MB and 16 megapixels.")
+
+
+def add(d, role):
+    phone, _, err = normalize_phone(d.mobile_number)
+    if role != "super_admin":
+        check(phone, err)
+    check(d.name.strip() and d.full_name.strip(), "Enter both names.")
+    u = dict(
+        id=uid(),
+        name=d.name.strip(),
+        profile=avatar(d.profile),
+        full_name=d.full_name.strip(),
+        mobile_number=phone or "",
+        email=d.email.lower(),
+        password_hash=strong(d.password),
+        workspace_uuid="ws_" + secrets.token_hex(8),
+        role=role,
+        account_status="active",
+        last_login_at=None,
+        created_at=stamp(),
+        features=FEATURES,
+        revision=0,
+        version=1,
+    )
+    col("users").insert_one(u)
+    return public(u)
+
+
+def bootstrap_admin():
+    if not col("users").find_one({"role": "super_admin"}):
+        if not settings.admin_email or not settings.admin_password:
+            raise RuntimeError("Set ADMIN_EMAIL and ADMIN_PASSWORD for first startup.")
+        add(
+            Account(
+                name=settings.admin_name,
+                full_name=settings.admin_name,
+                email=settings.admin_email,
+                password=settings.admin_password,
+                mobile_number="",
+            ),
+            "super_admin",
+        )
+
+
+def target(key):
+    u = col("users").find_one({"id": key})
+    check(u, "Account not found.", 404)
+    return u
+
+
+def sub(key):
+    u = target(key)
+    check(u["role"] == "sub_admin", "The super admin cannot be modified here.", 403)
+    return u
+
+
+def audit(request, u, action, **details):
+    Workspace(request.state.user).log(
+        "admin", action, action + " · " + u["full_name"], target_id=u["id"], **details
+    )
+    Workspace(u).log(
+        "admin",
+        action,
+        action + " by " + request.state.user["full_name"],
+        admin_id=request.state.user["id"],
+        **details,
+    )
+    return public(target(u["id"]))
 
 
 @router.get("/users")
-def list_users(
-    status: str = Query(default="all"),
-    search: str = Query(default=""),
-    admin: User = Depends(require_super_admin),
-    db: Session = Depends(get_db),
-):
-    q = db.query(User).filter(User.account_status != "deleted")
-    if status != "all":
-        q = q.filter(User.account_status == status)
-    if search.strip():
-        like = f"%{search.strip()}%"
-        q = q.filter((User.full_name.ilike(like)) | (User.email.ilike(like)) | (User.company_name.ilike(like)))
-    users = q.order_by(User.created_at.desc()).all()
-
-    result = []
-    for u in users:
-        lim = db.query(AccountLimit).filter(AccountLimit.user_id == u.id).first()
-        camp_count = db.query(Campaign).filter(Campaign.workspace_id == u.workspace_id).count() if u.workspace_id else 0
-        result.append(
-            {
-                "id": u.id,
-                "workspace_id": u.workspace_id,
-                "full_name": u.full_name or u.display_name,
-                "company_name": u.company_name,
-                "email": u.email,
-                "mobile_number": u.mobile_number,
-                "role": u.role,
-                "account_status": u.account_status,
-                "max_daily_limit": lim.max_daily_limit if lim else 100,
-                "total_campaigns": camp_count,
-                "created_at": u.created_at.isoformat() if u.created_at else None,
-                "last_login_at": u.last_login_at.isoformat() if u.last_login_at else None,
-            }
-        )
-    return result
+def users():
+    return [public(u) for u in col("users").find().sort("created_at", 1)]
 
 
 @router.post("/users", status_code=201)
-def admin_create_user(
-    payload: AdminCreateUserRequest,
-    admin: User = Depends(require_super_admin),
-    db: Session = Depends(get_db),
-):
-    email_norm = payload.email.lower().strip()
-    if db.query(User).filter(User.email == email_norm).first():
-        raise HTTPException(409, "An account with this email already exists.")
-    user = create_user_with_workspace(
-        db,
-        full_name=payload.full_name,
-        company_name=payload.company_name,
-        email=email_norm,
-        mobile_number=payload.mobile_number,
-        password=payload.temporary_password,
-        role="standard_user",
-        account_status=payload.account_status,
-        max_daily_limit=payload.max_daily_limit,
+def create(d: Account, request: Request):
+    return audit(request, add(d, "sub_admin"), "Account created")
+
+
+@router.put("/users/{key}/password")
+def reset(key: int, d: Password, request: Request):
+    u = sub(key)
+    revoke(u, password_hash=strong(d.password))
+    return audit(request, u, "Password reset")
+
+
+@router.put("/users/{key}/status")
+def status(key: int, d: Status, request: Request):
+    u = sub(key)
+    revoke(u, account_status=d.account_status)
+    return audit(request, u, "Account " + d.account_status)
+
+
+@router.put("/users/{key}/features")
+def access(key: int, d: Access, request: Request):
+    u = sub(key)
+    check(set(d.features) <= set(FEATURES), "Unknown feature.")
+    changes = sorted(set(d.features))
+    r = col("users").update_one(
+        {"id": key, "revision": d.revision},
+        {"$set": {"features": changes}, "$inc": {"revision": 1}},
     )
-    user.must_change_password = True
-    db.add(
-        AdminAuditLog(
-            admin_user_id=admin.id,
-            target_user_id=user.id,
-            action="create_user",
-            details=f"Created user {email_norm} with status {payload.account_status}",
-        )
+    check(r.matched_count, "Access changed. Refresh and retry.", 409)
+    from app.services.access import invalidate
+
+    invalidate(key)
+    return audit(request, u, "Access changed", features=changes)
+
+
+@router.get("/users/{key}/activity")
+def activity(key: int, query: str = "", page: int = 1):
+    db = Workspace(target(key))
+    check(page >= 1)
+    q = search(query, "name client_name campaign_type")
+    return dict(
+        campaigns=list(
+            db.find("campaigns", q)
+            .sort("created_at", -1)
+            .skip((page - 1) * 20)
+            .limit(20)
+        ),
+        total=db.count("campaigns", q),
+        events=list(db.find("logs").sort("created_at", -1).limit(100)),
     )
-    db.commit()
-    return {"id": user.id, "email": user.email, "account_status": user.account_status}
 
 
-@router.patch("/users/{user_id}/status")
-def update_user_status(
-    user_id: int,
-    payload: StatusUpdateRequest,
-    admin: User = Depends(require_super_admin),
-    db: Session = Depends(get_db),
+@router.get("/users/{key}/campaigns/{cid}")
+def details(
+    key: int,
+    cid: int,
+    query: str = "",
+    page: int = 1,
+    batch: int | None = None,
 ):
-    if payload.account_status not in ("active", "pending_approval", "suspended", "deactivated"):
-        raise HTTPException(422, "Invalid account status.")
-    target = db.get(User, user_id)
-    if not target:
-        raise HTTPException(404, "User not found.")
-    if target.id == admin.id and payload.account_status != "active":
-        raise HTTPException(400, "Cannot suspend or deactivate your own Super Admin account.")
-
-    target.account_status = payload.account_status
-    target.is_active = payload.account_status == "active"
-    if payload.account_status in ("suspended", "deactivated"):
-        db.query(AuthenticationSession).filter(AuthenticationSession.user_id == target.id).update({"revoked_at": utcnow()})
-        if target.workspace_id:
-            db.query(Campaign).filter(
-                Campaign.workspace_id == target.workspace_id, Campaign.status == "active"
-            ).update({"status": "paused"})
-    elif payload.account_status == "active" and target.workspace_id:
-        db.add(
-            Notification(
-                workspace_id=target.workspace_id,
-                user_id=target.id,
-                title="Account Approved",
-                message="Your HK Connect account is now active.",
-                category="account",
-            )
-        )
-    db.add(
-        AdminAuditLog(
-            admin_user_id=admin.id,
-            target_user_id=target.id,
-            action="update_status",
-            details=f"Changed status to {payload.account_status}",
-        )
+    db = Workspace(target(key))
+    check(page >= 1)
+    c = db.one("campaigns", cid)
+    q = {"campaign_id": cid, **search(query, "name phone status company")}
+    if batch:
+        q["batch_id"] = batch
+    return dict(
+        campaign=c,
+        batches=list(db.find("batches", {"campaign_id": cid}).sort("day_number", 1)),
+        items=list(
+            db.find("rows", q).sort("sequence_order", 1).skip((page - 1) * 50).limit(50)
+        ),
+        total=db.count("rows", q),
     )
-    db.commit()
-    return {"ok": True, "account_status": target.account_status}
-
-
-@router.patch("/users/{user_id}/limits")
-def update_user_limits(
-    user_id: int,
-    payload: LimitsUpdateRequest,
-    admin: User = Depends(require_super_admin),
-    db: Session = Depends(get_db),
-):
-    target = db.get(User, user_id)
-    if not target:
-        raise HTTPException(404, "User not found.")
-    lim = db.query(AccountLimit).filter(AccountLimit.user_id == user_id).first()
-    if not lim:
-        lim = AccountLimit(user_id=user_id)
-        db.add(lim)
-    lim.max_daily_limit = payload.max_daily_limit
-    lim.can_export = payload.can_export
-    lim.can_auto_send = payload.can_auto_send
-    lim.can_use_demo = payload.can_use_demo
-    db.add(
-        AdminAuditLog(
-            admin_user_id=admin.id,
-            target_user_id=user_id,
-            action="update_limits",
-            details=f"Updated max_daily_limit={payload.max_daily_limit}",
-        )
-    )
-    db.commit()
-    return {"ok": True}
-
-
-@router.post("/users/{user_id}/revoke-sessions")
-def revoke_user_sessions(
-    user_id: int,
-    admin: User = Depends(require_super_admin),
-    db: Session = Depends(get_db),
-):
-    db.query(AuthenticationSession).filter(AuthenticationSession.user_id == user_id).update({"revoked_at": utcnow()})
-    db.add(AdminAuditLog(admin_user_id=admin.id, target_user_id=user_id, action="revoke_sessions", details="Revoked all sessions"))
-    db.commit()
-    return {"ok": True}
-
-
-@router.delete("/users/{user_id}")
-def delete_user(user_id: int, admin: User = Depends(require_super_admin), db: Session = Depends(get_db)):
-    target = db.get(User, user_id)
-    if not target:
-        raise HTTPException(404, "User not found.")
-    if target.role == "super_admin":
-        super_admins = db.query(User).filter(User.role == "super_admin", User.account_status != "deleted").count()
-        if super_admins <= 1:
-            raise HTTPException(400, "Cannot delete the last remaining Super Admin account.")
-    target.account_status = "deleted"
-    target.is_active = False
-    db.query(AuthenticationSession).filter(AuthenticationSession.user_id == target.id).update({"revoked_at": utcnow()})
-    db.add(AdminAuditLog(admin_user_id=admin.id, target_user_id=target.id, action="delete_user", details="Soft-deleted user"))
-    db.commit()
-    return {"ok": True}

@@ -1,4 +1,5 @@
 """Security, sanitization, formula-injection prevention, and path safety utilities."""
+
 from __future__ import annotations
 
 import re
@@ -62,7 +63,9 @@ def render_message_template(
         "company": company or "",
         "city": city or "",
     }
-    rendered = VARIABLE_PATTERN.sub(lambda m: values.get(m.group(1).lower(), ""), body or "")
+    rendered = VARIABLE_PATTERN.sub(
+        lambda m: values.get(m.group(1).lower(), ""), body or ""
+    )
     # Clean leftover empty spaces before punctuation only minimally
     rendered = rendered.strip()
     if include_opt_out and opt_out_text:

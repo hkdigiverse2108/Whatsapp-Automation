@@ -1,42 +1,43 @@
 export type PageId =
-  | 'dashboard'
-  | 'whatsapp'
-  | 'contacts'
-  | 'campaigns'
-  | 'batches'
-  | 'templates'
-  | 'logs'
-  | 'reports'
-  | 'settings'
-  | 'help';
+  | "dashboard"
+  | "whatsapp"
+  | "contacts"
+  | "campaigns"
+  | "batches"
+  | "templates"
+  | "logs"
+  | "reports"
+  | "settings"
+  | "inbox"
+  | "team"
+  | "help";
 
-export interface WhatsAppStatus {
+export interface Account {
+  name: string;
+  profile: string;
+  mobile_number: string;
+  created_at: string;
+  features: string[];
+  revision: number;
+  workspace_uuid: string;
   id: number;
-  session_name: string;
-  status:
-    | 'disconnected'
-    | 'launching'
-    | 'awaiting_qr_or_confirmation'
-    | 'connected_verified'
-    | 'connected_user_confirmed'
-    | 'session_expired'
-    | 'error';
+  full_name: string;
+  role: "super_admin" | "sub_admin";
+  email: string;
+  account_status: string;
+  last_login_at: string | null;
+}
+export interface WhatsAppStatus {
+  state: string;
   is_connected: boolean;
-  verification_mode: string;
-  browser_profile_path: string;
-  active_batch_id: number | null;
-  last_connected_at: string | null;
-  last_checked_at: string | null;
-  last_error: string | null;
-  notes: string | null;
-  chrome_detected: boolean;
-  chrome_path: string | null;
-  playwright_available: boolean;
-  browser_process_running: boolean;
-  whatsapp_web_url: string;
+  qr?: string;
+  error?: string;
+  name?: string;
+  number?: string;
 }
 
 export interface Contact {
+  group_ids: number[];
   id: number;
   name: string;
   phone: string;
@@ -45,14 +46,14 @@ export interface Contact {
   company: string;
   email: string;
   city: string;
-  consent_status: 'opted_in' | 'pending' | 'unknown' | 'opted_out';
+  consent_status: "opted_in" | "pending" | "unknown" | "opted_out";
   consent_date: string | null;
   consent_source: string;
   consent_verified: boolean;
   eligible: boolean;
   notes: string;
   tags: string;
-  is_demo: boolean;
+
   created_at: string;
   updated_at: string;
 }
@@ -68,6 +69,12 @@ export interface ContactGroup {
 }
 
 export interface MessageTemplate {
+  header: string;
+  footer: string;
+  language: string;
+  status: string;
+  link: string;
+  link_label: string;
   id: number;
   name: string;
   category: string;
@@ -75,7 +82,7 @@ export interface MessageTemplate {
   include_opt_out: boolean;
   opt_out_text: string;
   variables_used: string[];
-  is_demo: boolean;
+
   created_at: string;
   updated_at: string;
 }
@@ -103,7 +110,7 @@ export interface BatchSummary {
   progress_pct: number;
   status: string;
   is_locked_future: boolean;
-  is_demo: boolean;
+
   started_at: string | null;
   completed_at: string | null;
 }
@@ -150,7 +157,7 @@ export interface Campaign {
   needs_review: number;
   pending_contacts: number;
   progress_pct: number;
-  is_demo: boolean;
+
   message_version: {
     id: number;
     template_id: number | null;
@@ -179,7 +186,6 @@ export interface DailyAllowance {
 }
 
 export interface DashboardData {
-  is_demo: boolean;
   today: string;
   timezone: string;
   cards: {
@@ -197,8 +203,21 @@ export interface DashboardData {
     opted_out: number;
   };
   charts: {
-    daily_activity: { date: string; label: string; confirmed_sent: number; failed: number; processed: number }[];
-    campaign_progress: { id: number; name: string; confirmed_sent: number; failed: number; pending: number; progress_pct: number }[];
+    daily_activity: {
+      date: string;
+      label: string;
+      confirmed_sent: number;
+      failed: number;
+      processed: number;
+    }[];
+    campaign_progress: {
+      id: number;
+      name: string;
+      confirmed_sent: number;
+      failed: number;
+      pending: number;
+      progress_pct: number;
+    }[];
     sent_vs_failed: { name: string; value: number; color: string }[];
     eligibility_distribution: { name: string; value: number; color: string }[];
   };
@@ -223,12 +242,11 @@ export interface AppSettings {
   overall_daily_limit: number;
   timezone: string;
   working_days: number[];
-  theme: 'light' | 'dark';
+  theme: "light" | "dark";
   browser_profile_location: string;
   database_location: string;
   export_folder: string;
   backup_location: string;
   auto_local_backup: boolean;
   auto_send_enabled?: boolean;
-  demo_mode: boolean;
 }

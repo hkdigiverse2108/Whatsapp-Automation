@@ -1,4 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import { useLive } from "../services/live";
+import { cleanQuery, matches } from "../services/search";
+import { Avatar } from "../layouts/AppLayout";
+import { MessageSquare, Folder, UserPlus } from "lucide-react";
+import React, { useCallback, useEffect, useState } from "react";
+import { Select } from "../components/ui/Select";
 import {
   CheckCircle2,
   Download,
@@ -11,17 +16,15 @@ import {
   ShieldBan,
   Trash2,
   Upload,
-} from 'lucide-react';
-import { api, downloadUrl, formatDateTime } from '../services/api';
-import { Contact, ContactGroup } from '../types';
-import { StatusBadge } from '../components/ui/StatusBadge';
-import { ConfirmDialog, Modal } from '../components/ui/Modal';
-import { EmptyState } from '../components/ui/EmptyState';
-import { useToast } from '../components/ui/Toast';
+} from "lucide-react";
+import { api, downloadUrl, formatDateTime } from "../services/api";
+import { Contact, ContactGroup } from "../types";
+import { StatusBadge } from "../components/ui/StatusBadge";
+import { ConfirmDialog, Modal } from "../components/ui/Modal";
+import { EmptyState } from "../components/ui/EmptyState";
+import { useToast } from "../components/ui/Toast";
 
-interface ContactsPageProps {
-  demoMode: boolean;
-}
+interface ContactsPageProps {}
 
 interface UploadPreview {
   filename: string;
@@ -45,29 +48,28 @@ interface ImportSummary {
 }
 
 const STANDARD_FIELDS = [
-  { key: 'name', label: 'Name' },
-  { key: 'phone', label: 'Phone *' },
-  { key: 'country_code', label: 'Country Code' },
-  { key: 'company', label: 'Company' },
-  { key: 'email', label: 'Email' },
-  { key: 'city', label: 'City' },
-  { key: 'consent_status', label: 'Consent Status *' },
-  { key: 'consent_date', label: 'Consent Date' },
-  { key: 'consent_source', label: 'Consent Source *' },
-  { key: 'notes', label: 'Notes' },
+  { key: "name", label: "Name" },
+  { key: "phone", label: "Phone *" },
+  { key: "country_code", label: "Country Code" },
+  { key: "company", label: "Company" },
+  { key: "email", label: "Email" },
+  { key: "city", label: "City" },
+  { key: "consent_status", label: "Consent Status *" },
+  { key: "consent_date", label: "Consent Date" },
+  { key: "consent_source", label: "Consent Source *" },
+  { key: "notes", label: "Notes" },
 ];
 
-export const ContactsPage: React.FC<ContactsPageProps> = ({ demoMode }) => {
+export const ContactsPage: React.FC<ContactsPageProps> = () => {
   const { notify } = useToast();
-  const [tab, setTab] = useState<'contacts' | 'groups' | 'suppression' | 'history'>('contacts');
+  const [tab, setTab] = useState<"contacts" | "groups" | "history">("contacts");
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
-  const [search, setSearch] = useState('');
-  const [consentFilter, setConsentFilter] = useState('all');
-  const [groupFilter, setGroupFilter] = useState<string>('all');
+  const [search, setSearch] = useState("");
+  const [consentFilter, setConsentFilter] = useState("all");
+  const [groupFilter, setGroupFilter] = useState<string>("all");
   const [groups, setGroups] = useState<ContactGroup[]>([]);
-  const [suppression, setSuppression] = useState<any[]>([]);
   const [history, setHistory] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
 
@@ -76,88 +78,141 @@ export const ContactsPage: React.FC<ContactsPageProps> = ({ demoMode }) => {
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<UploadPreview | null>(null);
   const [mapping, setMapping] = useState<Record<string, string>>({});
-  const [importGroup, setImportGroup] = useState('');
-  const [importSummary, setImportSummary] = useState<ImportSummary | null>(null);
+  const [importGroup, setImportGroup] = useState("");
+  const [importSummary, setImportSummary] = useState<ImportSummary | null>(
+    null,
+  );
   const [importing, setImporting] = useState(false);
 
-  const [editModal, setEditModal] = useState<{ open: boolean; contact: Contact | null }>({
+  const [editModal, setEditModal] = useState<{
+    open: boolean;
+    contact: Contact | null;
+  }>({
     open: false,
     contact: null,
   });
+  const [country, cc] = useState("+91");
+  useEffect(() => {
+    api
+      .get<{ default_country_code: string }>("/settings")
+      .then((s) => cc(s.default_country_code))
+      .catch(() => {});
+  }, []);
+  const [chosen, choose] = useState<number[]>([]),
+    [membership, setMembership] = useState<number[]>([]),
+    [target, targetGroup] = useState("");
+  const seq = React.useRef(0);
+  useEffect(() => {
+    const find = () => {
+      let val = sessionStorage.getItem("find-contacts");
+      if (val) {
+        setSearch(val);
+        setTab("contacts");
+        setGroupFilter("all");
+        setConsentFilter("all");
+        setPage(1);
+        sessionStorage.removeItem("find-contacts");
+      }
+    };
+    find();
+    window.addEventListener("find-contacts", find);
+    return () => window.removeEventListener("find-contacts", find);
+  }, []);
   const [form, setForm] = useState({
-    name: '',
-    phone: '',
-    country_code: '+91',
-    company: '',
-    email: '',
-    city: '',
-    consent_status: 'opted_in',
-    consent_date: '',
-    consent_source: '',
-    notes: '',
-    tags: '',
+    name: "",
+    phone: "",
+    country_code: "+91",
+    company: "",
+    email: "",
+    city: "",
+    consent_status: "pending",
+    consent_date: "",
+    consent_source: "",
+    notes: "",
+    tags: "",
   });
   const [deleteTarget, setDeleteTarget] = useState<Contact | null>(null);
   const [groupModal, setGroupModal] = useState(false);
-  const [newGroupName, setNewGroupName] = useState('');
-  const [newGroupDesc, setNewGroupDesc] = useState('');
-  const [supModal, setSupModal] = useState(false);
-  const [supPhone, setSupPhone] = useState('');
-  const [supReason, setSupReason] = useState('Unsubscribed by request');
+  const [deleteGroupTarget, setDeleteGroupTarget] = useState<{
+    id: number;
+    name: string;
+  } | null>(null);
+  const [newGroupName, setNewGroupName] = useState("");
+  const [newGroupDesc, setNewGroupDesc] = useState("");
 
-  const fetchContacts = useCallback(async () => {
-    setLoading(true);
-    try {
-      const qs = new URLSearchParams({
-        demo: String(demoMode),
-        page: String(page),
-        page_size: '25',
-        search,
-        consent_status: consentFilter,
-      });
-      if (groupFilter !== 'all') qs.set('group_id', groupFilter);
-      const res = await api.get<{ total: number; items: Contact[] }>(`/contacts?${qs}`);
-      setContacts(res.items);
-      setTotal(res.total);
-    } catch (err: any) {
-      notify(err.message || 'Failed to load contacts', 'error');
-    } finally {
-      setLoading(false);
-    }
-  }, [demoMode, page, search, consentFilter, groupFilter, notify]);
+  const fetchContacts = useCallback(
+    async (background = false) => {
+      const request = ++seq.current;
+      if (!background) setLoading(true);
+      try {
+        const qs = new URLSearchParams({
+          page: String(page),
+          page_size: "25",
+          search,
+          consent_status: consentFilter,
+        });
+        if (groupFilter !== "all") qs.set("group_id", groupFilter);
+        const res = await api.get<{ total: number; items: Contact[] }>(
+          `/contacts?${qs}`,
+        );
+        if (request !== seq.current) return;
+        if (!background) choose([]);
+        else
+          choose((ids) =>
+            ids.filter((id) => res.items.some((c) => c.id === id)),
+          );
+        setContacts(res.items);
+        if (!res.items.length && page > 1) setPage(page - 1);
+        setTotal(res.total);
+      } catch (err: any) {
+        notify(err.message || "Failed to load contacts", "error");
+      } finally {
+        if (request === seq.current) setLoading(false);
+      }
+    },
+    [page, search, consentFilter, groupFilter, notify],
+  );
 
   const fetchAux = useCallback(async () => {
     try {
-      const [g, s, h] = await Promise.all([
-        api.get<ContactGroup[]>(`/groups?demo=${demoMode}`),
-        api.get<any[]>(`/suppression?demo=${demoMode}`),
-        api.get<any[]>(`/imports/history?demo=${demoMode}`),
+      const [g, h] = await Promise.all([
+        api.get<ContactGroup[]>(`/groups`),
+        api.get<any[]>(`/imports/history`),
       ]);
       setGroups(g);
-      setSuppression(s);
       setHistory(h);
     } catch {
       // ignore
     }
-  }, [demoMode]);
+  }, []);
 
   useEffect(() => {
-    fetchContacts();
+    const t = setTimeout(() => fetchContacts(), 140);
+    return () => clearTimeout(t);
+  }, [fetchContacts]);
+  useEffect(() => {
     fetchAux();
-  }, [fetchContacts, fetchAux]);
+  }, [fetchAux]);
 
+  useLive(() => {
+    void fetchContacts(true);
+    void fetchAux();
+  });
   const handleFileSelected = async (file: File) => {
     setUploadFile(file);
     setImportSummary(null);
     const fd = new FormData();
-    fd.append('file', file);
+    fd.append("file", file);
     try {
-      const res = await api.post<UploadPreview>('/contacts/preview-upload', fd);
+      const res = await api.post<UploadPreview>("/contacts/preview-upload", fd);
       setPreview(res);
       setMapping(res.suggested_mapping || {});
-      setImportGroup(file.name.replace(/\.(xlsx|csv|xlsm)$/i, ''));
+      setImportGroup(
+        groups.find((g) => String(g.id) === groupFilter)?.name ||
+          file.name.replace(/\.(xlsx|csv|xlsm)$/i, ""),
+      );
     } catch (err: any) {
-      notify(err.message || 'Could not preview file', 'error');
+      notify(err.message || "Could not preview file", "error");
       setUploadFile(null);
     }
   };
@@ -165,46 +220,58 @@ export const ContactsPage: React.FC<ContactsPageProps> = ({ demoMode }) => {
   const handleRunImport = async () => {
     if (!uploadFile) return;
     if (!mapping.phone) {
-      notify('Please map the Phone column first.', 'warning');
+      notify("Please map the Phone column first.", "warning");
       return;
     }
     setImporting(true);
     try {
       const fd = new FormData();
-      fd.append('file', uploadFile);
-      fd.append('column_mapping', JSON.stringify(mapping));
-      fd.append('group_name', importGroup);
-      fd.append('demo', String(demoMode));
-      const summary = await api.post<ImportSummary>('/contacts/import', fd);
+      fd.append("file", uploadFile);
+      fd.append("column_mapping", JSON.stringify(mapping));
+      fd.append("group_name", importGroup);
+
+      const summary = await api.post<ImportSummary>("/contacts/import", fd);
+      setSearch("");
+      setGroupFilter(String((summary as any).group_id || "all"));
+      setPage(1);
+      setConsentFilter("all");
+      setTab("contacts");
       setImportSummary(summary);
-      notify(`Imported ${summary.valid_contacts} contacts (${summary.eligible_contacts} eligible).`, 'success');
+      notify(
+        `Imported ${summary.valid_contacts} contacts (${summary.eligible_contacts} eligible).`,
+        "success",
+      );
       fetchContacts();
       fetchAux();
     } catch (err: any) {
-      notify(err.message || 'Import failed', 'error');
+      notify(err.message || "Import failed", "error");
     } finally {
       setImporting(false);
     }
   };
 
-  const openAddContact = () => {
+  const openAddContact = (gid?: number) => {
+    setMembership(
+      gid ? [gid] : groupFilter === "all" ? [] : [Number(groupFilter)],
+    );
     setForm({
-      name: '',
-      phone: '',
-      country_code: '+91',
-      company: '',
-      email: '',
-      city: '',
-      consent_status: 'opted_in',
+      name: "",
+      phone: "",
+      country_code: country,
+      company: "",
+      email: "",
+      city: "",
+      consent_status: "pending",
       consent_date: new Date().toISOString().slice(0, 10),
-      consent_source: '',
-      notes: '',
-      tags: '',
+      consent_source: "",
+      notes: "",
+      tags: "",
     });
     setEditModal({ open: true, contact: null });
   };
 
   const openEditContact = (c: Contact) => {
+    setMembership(c.group_ids);
     setForm({
       name: c.name,
       phone: c.phone,
@@ -213,7 +280,7 @@ export const ContactsPage: React.FC<ContactsPageProps> = ({ demoMode }) => {
       email: c.email,
       city: c.city,
       consent_status: c.consent_status,
-      consent_date: c.consent_date || '',
+      consent_date: c.consent_date || "",
       consent_source: c.consent_source,
       notes: c.notes,
       tags: c.tags,
@@ -225,17 +292,28 @@ export const ContactsPage: React.FC<ContactsPageProps> = ({ demoMode }) => {
     e.preventDefault();
     try {
       if (editModal.contact) {
-        await api.put(`/contacts/${editModal.contact.id}`, form);
-        notify('Contact updated.', 'success');
+        await api.put(`/contacts/${editModal.contact.id}`, {
+          ...form,
+          group_ids: membership,
+        });
+        notify("Contact updated.", "success");
       } else {
-        await api.post(`/contacts?demo=${demoMode}`, form);
-        notify('Contact added.', 'success');
+        await api.post(`/contacts`, {
+          ...form,
+          group_ids: membership,
+        });
+        setSearch("");
+        setPage(1);
+        setTab("contacts");
+        setConsentFilter("all");
+        if (!membership.includes(Number(groupFilter))) setGroupFilter("all");
+        notify("Contact added.", "success");
       }
       setEditModal({ open: false, contact: null });
       fetchContacts();
       fetchAux();
     } catch (err: any) {
-      notify(err.message || 'Failed to save contact', 'error');
+      notify(err.message || "Failed to save contact", "error");
     }
   };
 
@@ -243,70 +321,80 @@ export const ContactsPage: React.FC<ContactsPageProps> = ({ demoMode }) => {
     if (!deleteTarget) return;
     try {
       await api.del(`/contacts/${deleteTarget.id}`);
-      notify('Contact deleted.', 'success');
+      notify("Contact deleted.", "success");
       setDeleteTarget(null);
       fetchContacts();
       fetchAux();
     } catch (err: any) {
-      notify(err.message || 'Delete failed', 'error');
+      notify(err.message || "Delete failed", "error");
     }
   };
 
   const markOptOut = async (c: Contact) => {
     try {
       await api.post(`/contacts/${c.id}/consent`, {
-        status: 'opted_out',
-        source: 'manual_opt_out',
-        notes: 'Marked opted out from Contacts page',
+        status: "opted_out",
+        source: "manual_opt_out",
+        notes: "Marked opted out from Contacts page",
       });
-      notify(`${c.name || c.phone} added to global opt-out suppression list.`, 'warning');
+      notify(`${c.name || c.phone} marked as opted out.`, "warning");
       fetchContacts();
       fetchAux();
     } catch (err: any) {
-      notify(err.message || 'Failed to opt out contact', 'error');
+      notify(err.message || "Failed to opt out contact", "error");
     }
   };
 
   const handleCreateGroup = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await api.post(`/groups?demo=${demoMode}`, { name: newGroupName, description: newGroupDesc });
-      setNewGroupName('');
-      setNewGroupDesc('');
+      const created = await api.post<ContactGroup>(`/groups`, {
+        name: newGroupName,
+        description: newGroupDesc,
+      });
+      targetGroup("");
+      setNewGroupName("");
+      setNewGroupDesc("");
       setGroupModal(false);
-      notify('Group created.', 'success');
+      notify(
+        "Group created. Add a new contact or select existing contacts.",
+        "success",
+      );
+      setGroupFilter(String(created.id));
+      setTab("contacts");
+      setPage(1);
+      setSearch("");
+      setConsentFilter("all");
       fetchAux();
     } catch (err: any) {
-      notify(err.message || 'Failed to create group', 'error');
-    }
-  };
-
-  const handleAddSuppression = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      await api.post(`/suppression?demo=${demoMode}`, { phone: supPhone, reason: supReason, source: 'manual' });
-      setSupPhone('');
-      setSupModal(false);
-      notify('Number added to global opt-out list.', 'warning');
-      fetchContacts();
-      fetchAux();
-    } catch (err: any) {
-      notify(err.message || 'Failed to add opt-out', 'error');
+      notify(err.message || "Failed to create group", "error");
     }
   };
 
   const totalPages = Math.max(1, Math.ceil(total / 25));
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
+      <div className="heading">
+        <div>
+          <h1>Contacts &amp; audience</h1>
+          <p>Organize contacts, manage consent and build campaign audiences.</p>
+        </div>
+        <button
+          onClick={() => setGroupModal(true)}
+          className="hk-btn-secondary"
+        >
+          <FolderPlus size={16} />
+          New group
+        </button>
+      </div>
       {/* Header actions */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800/80">
+        <div className="segments">
           {[
-            { id: 'contacts', label: `Contacts (${total})` },
-            { id: 'groups', label: `Groups (${groups.length})` },
-            { id: 'suppression', label: `Opt-Out List (${suppression.length})` },
-            { id: 'history', label: 'Import History' },
+            { id: "contacts", label: `Contacts (${total})` },
+            { id: "groups", label: `Contact groups (${groups.length})` },
+            { id: "history", label: "Import History" },
           ].map((t) => (
             <button
               key={t.id}
@@ -314,8 +402,8 @@ export const ContactsPage: React.FC<ContactsPageProps> = ({ demoMode }) => {
               onClick={() => setTab(t.id as any)}
               className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition ${
                 tab === t.id
-                  ? 'bg-white dark:bg-[#111A2E] text-slate-900 dark:text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+                  ? "active"
+                  : "text-slate-600 dark:text-slate-300 hover:text-slate-900"
               }`}
             >
               {t.label}
@@ -324,9 +412,15 @@ export const ContactsPage: React.FC<ContactsPageProps> = ({ demoMode }) => {
         </div>
 
         <div className="flex flex-wrap gap-2">
-          <a href={downloadUrl('/contacts/sample-template')} className="hk-btn-secondary">
+          <a className="hk-btn-secondary" href="/api/contacts/export">
+            Export CSV
+          </a>
+          <a
+            href={downloadUrl("/contacts/import-template")}
+            className="hk-btn-secondary"
+          >
             <Download className="w-4 h-4" />
-            Sample Excel
+            Blank Excel template
           </a>
           <button
             type="button"
@@ -336,64 +430,151 @@ export const ContactsPage: React.FC<ContactsPageProps> = ({ demoMode }) => {
               setImportSummary(null);
               setImportOpen(true);
             }}
-            className="hk-btn-primary"
+            className="hk-btn-secondary"
           >
             <Upload className="w-4 h-4" />
             Import Excel / CSV
           </button>
-          <button type="button" onClick={openAddContact} className="hk-btn-secondary">
+          <button
+            type="button"
+            onClick={() => openAddContact()}
+            className="hk-btn-primary"
+          >
             <Plus className="w-4 h-4" />
             Add Contact
           </button>
         </div>
       </div>
 
+      {tab === "contacts" && groupFilter !== "all" && (
+        <div className="row flex-wrap hk-card p-3">
+          <Folder size={17} />
+          <b>{groups.find((g) => String(g.id) === groupFilter)?.name}</b>
+          <span className="muted">· {total} matching</span>
+          <button
+            className="hk-btn-secondary ml-auto"
+            onClick={() => {
+              targetGroup(groupFilter);
+              setGroupFilter("all");
+              setPage(1);
+              setSearch("");
+              setConsentFilter("all");
+            }}
+          >
+            <UserPlus size={16} />
+            Add existing contacts
+          </button>
+          <button
+            className="icon"
+            onClick={() => {
+              setGroupFilter("all");
+              setPage(1);
+            }}
+          >
+            All
+          </button>
+        </div>
+      )}
+      {tab === "contacts" && (chosen.length > 0 || target) && (
+        <div className="row selectionBanner flex-wrap">
+          <b>{chosen.length} selected</b>
+          <Select
+            aria-label="Target group"
+            className="w-auto min-w-[160px]"
+            value={target}
+            onChange={targetGroup}
+            options={[
+              { value: "", label: "Choose group" },
+              ...groups.map((g) => ({ value: String(g.id), label: g.name })),
+            ]}
+          />
+          {[false, true]
+            .filter((r) => !r || groupFilter === target)
+            .map((remove) => (
+              <button
+                key={String(remove)}
+                disabled={!target || !chosen.length}
+                className={remove ? "hk-btn-secondary" : "hk-btn-primary"}
+                onClick={async () => {
+                  try {
+                    const r = await api.post<{ changed: number }>(
+                      "/groups/" + target + "/members",
+                      { contact_ids: chosen, remove },
+                    );
+                    notify(r.changed + " memberships updated", "success");
+                    choose([]);
+                    setGroupFilter(target);
+                    setPage(1);
+                    setSearch("");
+                    setConsentFilter("all");
+                    targetGroup("");
+                    fetchContacts();
+                    fetchAux();
+                  } catch (e: any) {
+                    notify(e.message, "error");
+                  }
+                }}
+              >
+                {remove ? "Remove from group" : "Add to group"}
+              </button>
+            ))}
+          <button
+            onClick={() => {
+              choose([]);
+              targetGroup("");
+            }}
+          >
+            Cancel
+          </button>
+        </div>
+      )}
       {/* Contacts Table Tab */}
-      {tab === 'contacts' && (
+      {tab === "contacts" && (
         <div className="hk-card overflow-hidden">
           <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex flex-wrap gap-3">
             <div className="relative flex-1 min-w-[200px]">
               <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
               <input
                 type="text"
-                placeholder="Search name, phone, company, city..."
+                placeholder="Search by name, phone, email or tag…"
                 value={search}
                 onChange={(e) => {
-                  setSearch(e.target.value);
+                  setSearch(cleanQuery(e.target.value));
                   setPage(1);
                 }}
                 className="hk-input pl-9"
               />
             </div>
-            <select
+            <Select
               value={consentFilter}
-              onChange={(e) => {
-                setConsentFilter(e.target.value);
+              onChange={(val) => {
+                setConsentFilter(val);
                 setPage(1);
               }}
-              className="hk-input w-auto min-w-[160px]"
-            >
-              <option value="all">All Consent Statuses</option>
-              <option value="opted_in">Opted In</option>
-              <option value="pending">Pending</option>
-              <option value="unknown">Unknown</option>
-              <option value="opted_out">Opted Out</option>
-            </select>
-            <select
+              className="w-auto min-w-[160px]"
+              options={[
+                { value: "all", label: "All Consent Statuses" },
+                { value: "opted_in", label: "Opted In" },
+                { value: "pending", label: "Pending" },
+                { value: "unknown", label: "Unknown" },
+                { value: "opted_out", label: "Opted Out" },
+              ]}
+            />
+            <Select
               value={groupFilter}
-              onChange={(e) => {
-                setGroupFilter(e.target.value);
+              onChange={(val) => {
+                setGroupFilter(val);
                 setPage(1);
               }}
-              className="hk-input w-auto min-w-[180px]"
-            >
-              <option value="all">All Groups</option>
-              {groups.map((g) => (
-                <option key={g.id} value={String(g.id)}>
-                  {g.name}
-                </option>
-              ))}
-            </select>
+              className="w-auto min-w-[180px]"
+              options={[
+                { value: "all", label: "All Groups" },
+                ...groups.map((g) => ({
+                  value: String(g.id),
+                  label: g.name,
+                })),
+              ]}
+            />
           </div>
 
           {contacts.length === 0 && !loading ? (
@@ -402,7 +583,11 @@ export const ContactsPage: React.FC<ContactsPageProps> = ({ demoMode }) => {
               title="No contacts found"
               description="Upload a .xlsx or .csv file with documented opt-in consent, or add contacts manually."
               action={
-                <button type="button" onClick={() => setImportOpen(true)} className="hk-btn-primary">
+                <button
+                  type="button"
+                  onClick={() => setImportOpen(true)}
+                  className="hk-btn-primary"
+                >
                   <Upload className="w-4 h-4" />
                   Import Contacts
                 </button>
@@ -410,11 +595,26 @@ export const ContactsPage: React.FC<ContactsPageProps> = ({ demoMode }) => {
             />
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-sm text-left">
+              <table className="dataTable contactsTable">
                 <thead className="bg-slate-50 dark:bg-slate-900/60 text-xs uppercase text-slate-500 dark:text-slate-400">
                   <tr>
-                    <th className="px-4 py-3">Name</th>
-                    <th className="px-4 py-3">Phone</th>
+                    <th>
+                      <input
+                        type="checkbox"
+                        aria-label="Select page"
+                        checked={
+                          !!contacts.length && chosen.length === contacts.length
+                        }
+                        onChange={(e) =>
+                          choose(
+                            e.target.checked ? contacts.map((c) => c.id) : [],
+                          )
+                        }
+                      />
+                    </th>
+                    <th>Name</th>
+                    <th className="px-4 py-3">WhatsApp phone</th>
+                    <th>Groups</th>
                     <th className="px-4 py-3">Company / City</th>
                     <th className="px-4 py-3">Consent</th>
                     <th className="px-4 py-3">Source & Date</th>
@@ -423,25 +623,79 @@ export const ContactsPage: React.FC<ContactsPageProps> = ({ demoMode }) => {
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {contacts.map((c) => (
-                    <tr key={c.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40">
-                      <td className="px-4 py-3 font-medium">
-                        {c.name || '—'}
-                        {c.email && <div className="text-xs text-slate-400 font-normal">{c.email}</div>}
+                    <tr
+                      key={c.id}
+                      className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40"
+                    >
+                      <td>
+                        <input
+                          type="checkbox"
+                          aria-label={"Select " + c.name}
+                          checked={chosen.includes(c.id)}
+                          onChange={(e) =>
+                            choose(
+                              e.target.checked
+                                ? [...chosen, c.id]
+                                : chosen.filter((id) => id !== c.id),
+                            )
+                          }
+                        />
                       </td>
-                      <td className="px-4 py-3 font-mono text-xs">{c.phone}</td>
+                      <td>
+                        <div className="row">
+                          <Avatar name={c.name || c.phone} />
+                          <div className="font-semibold">
+                            {c.name || "—"}
+                            {c.email && (
+                              <div className="text-xs text-slate-400 font-normal">
+                                {c.email}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </td>
+                      <td>{c.phone}</td>
+                      <td>
+                        {c.group_ids.length
+                          ? groups
+                              .filter((g) => c.group_ids.includes(g.id))
+                              .map((g) => (
+                                <span key={g.id} className="pill purple mr-1">
+                                  {g.name}
+                                </span>
+                              ))
+                          : "—"}
+                      </td>
                       <td className="px-4 py-3 text-xs">
-                        <div>{c.company || '—'}</div>
-                        <div className="text-slate-400">{c.city || ''}</div>
+                        <div>{c.company || "—"}</div>
+                        <div className="text-slate-400">{c.city || ""}</div>
                       </td>
                       <td className="px-4 py-3">
                         <StatusBadge status={c.consent_status} />
                       </td>
                       <td className="px-4 py-3 text-xs text-slate-600 dark:text-slate-300">
-                        <div>{c.consent_source || '—'}</div>
-                        <div className="text-slate-400">{c.consent_date || ''}</div>
+                        <div>{c.consent_source || "—"}</div>
+                        <div className="text-slate-400">
+                          {c.consent_date || ""}
+                        </div>
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center justify-end gap-1.5">
+                          {c.consent_status !== "opted_out" && (
+                            <button
+                              title="Open chat"
+                              className="icon text-teal-600"
+                              onClick={() => {
+                                sessionStorage.setItem(
+                                  "open-chat",
+                                  JSON.stringify(c),
+                                );
+                                location.hash = "inbox";
+                              }}
+                            >
+                              <MessageSquare size={16} />
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => openEditContact(c)}
@@ -450,12 +704,12 @@ export const ContactsPage: React.FC<ContactsPageProps> = ({ demoMode }) => {
                           >
                             <Pencil className="w-3.5 h-3.5" />
                           </button>
-                          {c.consent_status !== 'opted_out' && (
+                          {c.consent_status !== "opted_out" && (
                             <button
                               type="button"
                               onClick={() => markOptOut(c)}
                               className="p-1.5 rounded-lg hover:bg-amber-50 dark:hover:bg-amber-950/40 text-amber-600"
-                              title="Mark opted out / add to suppression list"
+                              title="Mark opted out"
                             >
                               <ShieldBan className="w-3.5 h-3.5" />
                             </button>
@@ -507,10 +761,14 @@ export const ContactsPage: React.FC<ContactsPageProps> = ({ demoMode }) => {
       )}
 
       {/* Groups Tab */}
-      {tab === 'groups' && (
+      {tab === "groups" && (
         <div className="space-y-4">
           <div className="flex justify-end">
-            <button type="button" onClick={() => setGroupModal(true)} className="hk-btn-primary">
+            <button
+              type="button"
+              onClick={() => setGroupModal(true)}
+              className="hk-btn-primary"
+            >
               <FolderPlus className="w-4 h-4" />
               New Group
             </button>
@@ -520,9 +778,43 @@ export const ContactsPage: React.FC<ContactsPageProps> = ({ demoMode }) => {
               <div key={g.id} className="hk-card p-5 space-y-2">
                 <div className="flex items-start justify-between gap-2">
                   <div className="font-semibold text-sm">{g.name}</div>
-                  <span className="w-3 h-3 rounded-full shrink-0 mt-1" style={{ backgroundColor: g.color }} />
+                  <Folder size={20} className="text-teal-600" />
                 </div>
-                <p className="text-xs text-slate-500">{g.description || 'Contact group'}</p>
+                <div className="row flex-wrap">
+                  <button
+                    className="hk-btn-secondary"
+                    onClick={() => {
+                      setTab("contacts");
+                      setSearch("");
+                      setConsentFilter("all");
+                      setPage(1);
+                      setGroupFilter(String(g.id));
+                    }}
+                  >
+                    View members
+                  </button>
+                  <button
+                    className="hk-btn-primary"
+                    onClick={() => {
+                      setGroupFilter(String(g.id));
+                      openAddContact(g.id);
+                    }}
+                  >
+                    Add contact
+                  </button>
+                  <button
+                    className="icon"
+                    title="Delete group"
+                    onClick={() =>
+                      setDeleteGroupTarget({ id: g.id, name: g.name })
+                    }
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                </div>
+                <p className="text-xs text-slate-500">
+                  {g.description || "Contact group"}
+                </p>
                 <div className="flex gap-4 text-xs pt-2 border-t border-slate-100 dark:border-slate-800">
                   <span>
                     <strong>{g.total_members}</strong> total
@@ -537,52 +829,8 @@ export const ContactsPage: React.FC<ContactsPageProps> = ({ demoMode }) => {
         </div>
       )}
 
-      {/* Global Opt-Out Suppression Tab */}
-      {tab === 'suppression' && (
-        <div className="hk-card overflow-hidden">
-          <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
-            <div>
-              <h3 className="text-sm font-semibold">Global Opt-Out Suppression List</h3>
-              <p className="text-xs text-slate-500">Numbers here are automatically excluded from every campaign and batch.</p>
-            </div>
-            <button type="button" onClick={() => setSupModal(true)} className="hk-btn-danger">
-              <ShieldBan className="w-4 h-4" />
-              Add Opt-Out Number
-            </button>
-          </div>
-          {suppression.length === 0 ? (
-            <EmptyState
-              icon={CheckCircle2}
-              title="No suppressed numbers"
-              description="Any contact marked opted out or unsubscribed appears here permanently."
-            />
-          ) : (
-            <table className="w-full text-sm text-left">
-              <thead className="bg-slate-50 dark:bg-slate-900/60 text-xs uppercase text-slate-500">
-                <tr>
-                  <th className="px-4 py-3">Phone</th>
-                  <th className="px-4 py-3">Reason</th>
-                  <th className="px-4 py-3">Source</th>
-                  <th className="px-4 py-3">Date</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {suppression.map((s) => (
-                  <tr key={s.id}>
-                    <td className="px-4 py-3 font-mono text-xs">{s.phone}</td>
-                    <td className="px-4 py-3 text-xs">{s.reason}</td>
-                    <td className="px-4 py-3 text-xs text-slate-500">{s.source}</td>
-                    <td className="px-4 py-3 text-xs text-slate-500">{formatDateTime(s.suppressed_at)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-      )}
-
       {/* Import History Tab */}
-      {tab === 'history' && (
+      {tab === "history" && (
         <div className="hk-card overflow-hidden">
           {history.length === 0 ? (
             <EmptyState
@@ -608,17 +856,29 @@ export const ContactsPage: React.FC<ContactsPageProps> = ({ demoMode }) => {
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {history.map((h) => (
                     <tr key={h.id}>
-                      <td className="px-4 py-3 font-medium text-xs">{h.filename}</td>
+                      <td className="px-4 py-3 font-medium text-xs">
+                        {h.filename}
+                      </td>
                       <td className="px-4 py-3 text-xs">{h.total_rows}</td>
                       <td className="px-4 py-3 text-xs">{h.valid_contacts}</td>
-                      <td className="px-4 py-3 text-xs text-[#128C7E] font-semibold">{h.eligible_contacts}</td>
-                      <td className="px-4 py-3 text-xs">{h.duplicate_contacts}</td>
-                      <td className="px-4 py-3 text-xs text-red-500">{h.invalid_contacts}</td>
-                      <td className="px-4 py-3 text-xs text-slate-400">{formatDateTime(h.created_at)}</td>
+                      <td className="px-4 py-3 text-xs text-[#128C7E] font-semibold">
+                        {h.eligible_contacts}
+                      </td>
+                      <td className="px-4 py-3 text-xs">
+                        {h.duplicate_contacts}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-red-500">
+                        {h.invalid_contacts}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-400">
+                        {formatDateTime(h.created_at)}
+                      </td>
                       <td className="px-4 py-3 text-right">
                         {h.rejected_file ? (
                           <a
-                            href={downloadUrl(`/imports/rejected/${h.rejected_file}`)}
+                            href={downloadUrl(
+                              `/imports/rejected/${h.rejected_file}`,
+                            )}
                             className="text-xs font-medium text-[#128C7E] hover:underline"
                           >
                             Download
@@ -657,9 +917,13 @@ export const ContactsPage: React.FC<ContactsPageProps> = ({ demoMode }) => {
             >
               <Upload className="w-8 h-8 mx-auto text-[#128C7E] mb-2" />
               <div className="text-sm font-medium">
-                {uploadFile ? uploadFile.name : 'Drag & drop .xlsx or .csv file here, or click to browse'}
+                {uploadFile
+                  ? uploadFile.name
+                  : "Drag & drop .xlsx or .csv file here, or click to browse"}
               </div>
-              <div className="text-xs text-slate-500 mt-1">Default country code: +91 • Max 15 MB</div>
+              <div className="text-xs text-slate-500 mt-1">
+                Default country code: +91 • Max 15 MB
+              </div>
               <input
                 type="file"
                 accept=".xlsx,.csv,.xlsm"
@@ -674,7 +938,9 @@ export const ContactsPage: React.FC<ContactsPageProps> = ({ demoMode }) => {
             {preview && (
               <>
                 <div>
-                  <label className="hk-label">Save imported contacts into group</label>
+                  <label className="hk-label">
+                    Save imported contacts into group
+                  </label>
                   <input
                     className="hk-input"
                     value={importGroup}
@@ -693,20 +959,23 @@ export const ContactsPage: React.FC<ContactsPageProps> = ({ demoMode }) => {
                         <span className="text-xs w-32 shrink-0 text-slate-600 dark:text-slate-300">
                           {f.label}
                         </span>
-                        <select
-                          className="hk-input py-1.5 text-xs"
-                          value={mapping[f.key] || ''}
-                          onChange={(e) =>
-                            setMapping((prev) => ({ ...prev, [f.key]: e.target.value }))
+                        <Select
+                          className="py-1.5 text-xs"
+                          value={mapping[f.key] || ""}
+                          onChange={(val) =>
+                            setMapping((prev) => ({
+                              ...prev,
+                              [f.key]: val,
+                            }))
                           }
-                        >
-                          <option value="">— Skip —</option>
-                          {preview.headers.map((h) => (
-                            <option key={h} value={h}>
-                              {h}
-                            </option>
-                          ))}
-                        </select>
+                          options={[
+                            { value: "", label: "— Skip —" },
+                            ...preview.headers.map((h) => ({
+                              value: h,
+                              label: h,
+                            })),
+                          ]}
+                        />
                       </div>
                     ))}
                   </div>
@@ -714,7 +983,8 @@ export const ContactsPage: React.FC<ContactsPageProps> = ({ demoMode }) => {
 
                 <div>
                   <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-2">
-                    Preview (first {Math.min(5, preview.preview_rows.length)} rows)
+                    Preview (first {Math.min(5, preview.preview_rows.length)}{" "}
+                    rows)
                   </h4>
                   <div className="overflow-x-auto border border-slate-200 dark:border-slate-700 rounded-xl">
                     <table className="w-full text-xs text-left">
@@ -731,7 +1001,10 @@ export const ContactsPage: React.FC<ContactsPageProps> = ({ demoMode }) => {
                         {preview.preview_rows.slice(0, 5).map((r, i) => (
                           <tr key={i}>
                             {preview.headers.slice(0, 6).map((h) => (
-                              <td key={h} className="px-3 py-1.5 whitespace-nowrap">
+                              <td
+                                key={h}
+                                className="px-3 py-1.5 whitespace-nowrap"
+                              >
                                 {r[h]}
                               </td>
                             ))}
@@ -743,11 +1016,22 @@ export const ContactsPage: React.FC<ContactsPageProps> = ({ demoMode }) => {
                 </div>
 
                 <div className="flex justify-end gap-2">
-                  <button type="button" onClick={() => setImportOpen(false)} className="hk-btn-secondary">
+                  <button
+                    type="button"
+                    onClick={() => setImportOpen(false)}
+                    className="hk-btn-secondary"
+                  >
                     Cancel
                   </button>
-                  <button type="button" disabled={importing} onClick={handleRunImport} className="hk-btn-primary">
-                    {importing ? 'Importing...' : `Import ${preview.total_rows} Rows`}
+                  <button
+                    type="button"
+                    disabled={importing}
+                    onClick={handleRunImport}
+                    className="hk-btn-primary"
+                  >
+                    {importing
+                      ? "Importing..."
+                      : `Import ${preview.total_rows} Rows`}
                   </button>
                 </div>
               </>
@@ -757,14 +1041,17 @@ export const ContactsPage: React.FC<ContactsPageProps> = ({ demoMode }) => {
           <div className="space-y-4">
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
               {[
-                ['Total Rows', importSummary.total_rows],
-                ['Valid Contacts', importSummary.valid_contacts],
-                ['Eligible Opted-In', importSummary.eligible_contacts],
-                ['Invalid Contacts', importSummary.invalid_contacts],
-                ['Duplicates Skipped', importSummary.duplicate_contacts],
-                ['Excluded', importSummary.excluded_contacts],
+                ["Total Rows", importSummary.total_rows],
+                ["Valid Contacts", importSummary.valid_contacts],
+                ["Eligible Opted-In", importSummary.eligible_contacts],
+                ["Invalid Contacts", importSummary.invalid_contacts],
+                ["Duplicates Skipped", importSummary.duplicate_contacts],
+                ["Excluded", importSummary.excluded_contacts],
               ].map(([label, val]) => (
-                <div key={String(label)} className="rounded-xl bg-slate-50 dark:bg-slate-900 p-3">
+                <div
+                  key={String(label)}
+                  className="rounded-xl bg-slate-50 dark:bg-slate-900 p-3"
+                >
                   <div className="text-[11px] text-slate-500">{label}</div>
                   <div className="text-xl font-bold">{val}</div>
                 </div>
@@ -773,7 +1060,9 @@ export const ContactsPage: React.FC<ContactsPageProps> = ({ demoMode }) => {
             <div className="flex flex-wrap justify-between gap-2 pt-3">
               {importSummary.rejected_file ? (
                 <a
-                  href={downloadUrl(`/imports/rejected/${importSummary.rejected_file}`)}
+                  href={downloadUrl(
+                    `/imports/rejected/${importSummary.rejected_file}`,
+                  )}
                   className="hk-btn-secondary"
                 >
                   <Download className="w-4 h-4" />
@@ -782,7 +1071,11 @@ export const ContactsPage: React.FC<ContactsPageProps> = ({ demoMode }) => {
               ) : (
                 <div />
               )}
-              <button type="button" onClick={() => setImportOpen(false)} className="hk-btn-primary">
+              <button
+                type="button"
+                onClick={() => setImportOpen(false)}
+                className="hk-btn-primary"
+              >
                 Done
               </button>
             </div>
@@ -794,13 +1087,18 @@ export const ContactsPage: React.FC<ContactsPageProps> = ({ demoMode }) => {
       <Modal
         open={editModal.open}
         onClose={() => setEditModal({ open: false, contact: null })}
-        title={editModal.contact ? 'Edit Contact' : 'Add Contact'}
+        maxWidth="max-w-2xl"
+        title={editModal.contact ? "Edit Contact" : "Add Contact"}
       >
         <form onSubmit={saveContact} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="hk-label">Name</label>
-              <input className="hk-input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+              <input
+                className="hk-input"
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+              />
             </div>
             <div>
               <label className="hk-label">Phone *</label>
@@ -809,7 +1107,7 @@ export const ContactsPage: React.FC<ContactsPageProps> = ({ demoMode }) => {
                 className="hk-input font-mono"
                 value={form.phone}
                 onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                placeholder="9876543210"
+                placeholder="Mobile number"
               />
             </div>
             <div>
@@ -817,33 +1115,48 @@ export const ContactsPage: React.FC<ContactsPageProps> = ({ demoMode }) => {
               <input
                 className="hk-input"
                 value={form.country_code}
-                onChange={(e) => setForm({ ...form, country_code: e.target.value })}
+                onChange={(e) =>
+                  setForm({ ...form, country_code: e.target.value })
+                }
               />
             </div>
             <div>
               <label className="hk-label">Company</label>
-              <input className="hk-input" value={form.company} onChange={(e) => setForm({ ...form, company: e.target.value })} />
+              <input
+                className="hk-input"
+                value={form.company}
+                onChange={(e) => setForm({ ...form, company: e.target.value })}
+              />
             </div>
             <div>
               <label className="hk-label">Email</label>
-              <input className="hk-input" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+              <input
+                className="hk-input"
+                type="email"
+                value={form.email}
+                onChange={(e) => setForm({ ...form, email: e.target.value })}
+              />
             </div>
             <div>
               <label className="hk-label">City</label>
-              <input className="hk-input" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} />
+              <input
+                className="hk-input"
+                value={form.city}
+                onChange={(e) => setForm({ ...form, city: e.target.value })}
+              />
             </div>
             <div>
               <label className="hk-label">Consent Status *</label>
-              <select
-                className="hk-input"
+              <Select
                 value={form.consent_status}
-                onChange={(e) => setForm({ ...form, consent_status: e.target.value })}
-              >
-                <option value="opted_in">Opted In</option>
-                <option value="pending">Pending</option>
-                <option value="unknown">Unknown</option>
-                <option value="opted_out">Opted Out</option>
-              </select>
+                onChange={(val) => setForm({ ...form, consent_status: val })}
+                options={[
+                  { value: "opted_in", label: "Opted In" },
+                  { value: "pending", label: "Pending" },
+                  { value: "unknown", label: "Unknown" },
+                  { value: "opted_out", label: "Opted Out" },
+                ]}
+              />
             </div>
             <div>
               <label className="hk-label">Consent Date</label>
@@ -851,20 +1164,57 @@ export const ContactsPage: React.FC<ContactsPageProps> = ({ demoMode }) => {
                 type="date"
                 className="hk-input"
                 value={form.consent_date}
-                onChange={(e) => setForm({ ...form, consent_date: e.target.value })}
+                onChange={(e) =>
+                  setForm({ ...form, consent_date: e.target.value })
+                }
               />
             </div>
           </div>
           <div>
-            <label className="hk-label">Consent Source (required for eligibility)</label>
+            <label className="hk-label">
+              Consent Source (required for eligibility)
+            </label>
             <input
               className="hk-input"
+              required={form.consent_status === "opted_in"}
               value={form.consent_source}
-              onChange={(e) => setForm({ ...form, consent_source: e.target.value })}
+              onChange={(e) =>
+                setForm({ ...form, consent_source: e.target.value })
+              }
               placeholder="e.g. Website Signup Form / WhatsApp Opt-in"
             />
           </div>
           <div>
+            <label className="hk-label">Contact groups</label>
+            <div className="row flex-wrap mb-4">
+              {groups.length ? (
+                groups.map((g) => (
+                  <label key={g.id} className="row pill cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={membership.includes(g.id)}
+                      onChange={(e) =>
+                        setMembership(
+                          e.target.checked
+                            ? [...membership, g.id]
+                            : membership.filter((id) => id !== g.id),
+                        )
+                      }
+                    />
+                    {g.name}
+                  </label>
+                ))
+              ) : (
+                <small className="muted">You can create a group later.</small>
+              )}
+            </div>
+            <label className="hk-label">Tags</label>
+            <input
+              className="hk-input mb-4"
+              value={form.tags}
+              onChange={(e) => setForm({ ...form, tags: e.target.value })}
+              placeholder="Retail, VIP"
+            />
             <label className="hk-label">Notes</label>
             <textarea
               rows={2}
@@ -874,7 +1224,11 @@ export const ContactsPage: React.FC<ContactsPageProps> = ({ demoMode }) => {
             />
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setEditModal({ open: false, contact: null })} className="hk-btn-secondary">
+            <button
+              type="button"
+              onClick={() => setEditModal({ open: false, contact: null })}
+              className="hk-btn-secondary"
+            >
               Cancel
             </button>
             <button type="submit" className="hk-btn-primary">
@@ -885,37 +1239,41 @@ export const ContactsPage: React.FC<ContactsPageProps> = ({ demoMode }) => {
       </Modal>
 
       {/* Create Group Modal */}
-      <Modal open={groupModal} onClose={() => setGroupModal(false)} title="Create Contact Group" maxWidth="max-w-md">
+      <Modal
+        open={groupModal}
+        onClose={() => setGroupModal(false)}
+        title="Create Contact Group"
+        maxWidth="max-w-md"
+      >
         <form onSubmit={handleCreateGroup} className="space-y-4">
           <div>
             <label className="hk-label">Group Name *</label>
-            <input required className="hk-input" value={newGroupName} onChange={(e) => setNewGroupName(e.target.value)} />
+            <input
+              required
+              className="hk-input"
+              value={newGroupName}
+              onChange={(e) => setNewGroupName(e.target.value)}
+            />
           </div>
           <div>
             <label className="hk-label">Description</label>
-            <input className="hk-input" value={newGroupDesc} onChange={(e) => setNewGroupDesc(e.target.value)} />
+            <input
+              className="hk-input"
+              value={newGroupDesc}
+              onChange={(e) => setNewGroupDesc(e.target.value)}
+            />
           </div>
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setGroupModal(false)} className="hk-btn-secondary">Cancel</button>
-            <button type="submit" className="hk-btn-primary">Create Group</button>
-          </div>
-        </form>
-      </Modal>
-
-      {/* Add Opt-Out Modal */}
-      <Modal open={supModal} onClose={() => setSupModal(false)} title="Add Global Opt-Out Number" maxWidth="max-w-md">
-        <form onSubmit={handleAddSuppression} className="space-y-4">
-          <div>
-            <label className="hk-label">Phone Number *</label>
-            <input required className="hk-input font-mono" value={supPhone} onChange={(e) => setSupPhone(e.target.value)} placeholder="+919876543210" />
-          </div>
-          <div>
-            <label className="hk-label">Reason</label>
-            <input className="hk-input" value={supReason} onChange={(e) => setSupReason(e.target.value)} />
-          </div>
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setSupModal(false)} className="hk-btn-secondary">Cancel</button>
-            <button type="submit" className="hk-btn-danger">Suppress Number</button>
+            <button
+              type="button"
+              onClick={() => setGroupModal(false)}
+              className="hk-btn-secondary"
+            >
+              Cancel
+            </button>
+            <button type="submit" className="hk-btn-primary">
+              Create Group
+            </button>
           </div>
         </form>
       </Modal>
@@ -925,8 +1283,29 @@ export const ContactsPage: React.FC<ContactsPageProps> = ({ demoMode }) => {
         onClose={() => setDeleteTarget(null)}
         onConfirm={confirmDelete}
         title="Delete Contact"
-        description={`Are you sure you want to delete ${deleteTarget?.name || deleteTarget?.phone}? This also removes related batch records.`}
+        description={`Are you sure you want to delete ${deleteTarget?.name || deleteTarget?.phone}? Existing delivery records will be retained.`}
         confirmLabel="Delete"
+        danger
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteGroupTarget)}
+        onClose={() => setDeleteGroupTarget(null)}
+        onConfirm={async () => {
+          if (!deleteGroupTarget) return;
+          try {
+            await api.del("/groups/" + deleteGroupTarget.id);
+            setGroupFilter("all");
+            setDeleteGroupTarget(null);
+            fetchAux();
+            fetchContacts();
+          } catch (e: any) {
+            notify(e.message, "error");
+          }
+        }}
+        title="Remove Group"
+        description={`Remove "${deleteGroupTarget?.name}"? Its contacts will be kept.`}
+        confirmLabel="Remove"
         danger
       />
     </div>

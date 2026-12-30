@@ -1,4 +1,5 @@
 """Phone normalization, validation, and masking utilities."""
+
 from __future__ import annotations
 
 import re
@@ -7,7 +8,9 @@ import re
 DEFAULT_COUNTRY_CODE = "+91"
 
 
-def normalize_country_code(raw_cc: str | None, default: str = DEFAULT_COUNTRY_CODE) -> str:
+def normalize_country_code(
+    raw_cc: str | None, default: str = DEFAULT_COUNTRY_CODE
+) -> str:
     if not raw_cc:
         return default
     text = str(raw_cc).strip()
@@ -53,8 +56,14 @@ def normalize_phone(
 
     # Reject scientific notation like '9.19876E+11' if corrupted by Excel
     if re.search(r"[eE][+-]?\d+", raw_str):
-        return None, cc, "Corrupted scientific notation phone value; format Excel column as Text"
+        return (
+            None,
+            cc,
+            "Corrupted scientific notation phone value; format Excel column as Text",
+        )
 
+    if not re.fullmatch(r"\+?[0-9() .-]+", raw_str):
+        return None, cc, "Use digits and an optional country code."
     has_plus = raw_str.startswith("+") or raw_str.startswith("00")
     digits = re.sub(r"\D", "", raw_str)
 
@@ -93,9 +102,24 @@ def normalize_phone(
         else:
             return None, cc, f"Invalid phone length ({len(digits)} digits)"
 
+    if full_digits.startswith("0") or (
+        full_digits.startswith("91") and len(full_digits) != 12
+    ):
+        return None, cc, "Invalid country code or Indian mobile length"
+    if (
+        not has_plus
+        and cc == "+91"
+        and len(digits) != 10
+        and not (len(digits) == 12 and digits.startswith("91"))
+    ):
+        return None, cc, "Use a 10-digit mobile or include + and the country code."
     # Validate final E.164 length (8 to 15 digits total)
     if len(full_digits) < 8 or len(full_digits) > 15:
-        return None, resolved_cc, f"Phone number must be 8–15 digits (got {len(full_digits)})"
+        return (
+            None,
+            resolved_cc,
+            f"Phone number must be 8–15 digits (got {len(full_digits)})",
+        )
 
     # Extra validation for +91 numbers: subscriber part must be 10 digits starting with 6-9
     if full_digits.startswith("91") and len(full_digits) == 12:

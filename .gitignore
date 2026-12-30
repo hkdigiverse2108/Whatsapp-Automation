@@ -1,33 +1,19 @@
-# Python
+.env
+.env.*
+!.env.example
+node_modules/
+profiles/
+.wwebjs_cache/
+.wwebjs_auth/
+storage/
+dist/
+.venv/
 __pycache__/
-*.py[cod]
-*.pyo
-backend/venv/
+*.db*
+*.pyc
+*.log
 *.tsbuildinfo
 .pytest_cache/
-*.egg-info/
-
-# Node / Frontend
-frontend/node_modules/
-frontend/dist/
-frontend/.vite/
-
-# Private local data - NEVER commit
-storage/database/*
-storage/browser-profile/*
-storage/uploads/*
-storage/exports/*
-storage/backups/*
-storage/logs/*
-!storage/**/.gitkeep
-
-# Environment
-.env
-*.local
-*.pid
-
-# OS / IDE
+.ruff_cache/
 .DS_Store
 Thumbs.db
-.vscode/
-.idea/

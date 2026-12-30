@@ -1,0 +1,43 @@
+name: hk-connect
+services:
+  app:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile
+    ports:
+      - "127.0.0.1:${APP_PORT:-8000}:8000"
+    env_file:
+      - .env
+    environment:
+      BRIDGE_URL: http://whatsapp:3100
+    restart: unless-stopped
+    init: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+  whatsapp:
+    build: ./backend/whatsapp
+    environment:
+      HK_EVENT_URL: http://app:8000/api/internal/whatsapp-event
+      BRIDGE_SECRET: "${BRIDGE_SECRET:?Configure BRIDGE_SECRET in .env}"
+    volumes:
+      - live-linked-devices:/data/profiles
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 40s
+    shm_size: 1gb
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:3100/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+volumes:
+  live-linked-devices:

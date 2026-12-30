@@ -1,18 +1,18 @@
 """Pydantic request schemas for HK Connect."""
+
 from __future__ import annotations
 
-from typing import Any
 from pydantic import BaseModel, Field
 
 
 class ContactCreate(BaseModel):
     name: str = ""
     phone: str
-    country_code: str = "+91"
+    country_code: str = ""
     company: str = ""
     email: str = ""
     city: str = ""
-    consent_status: str = "opted_in"
+    consent_status: str = "pending"
     consent_date: str | None = None
     consent_source: str = ""
     notes: str = ""
@@ -21,6 +21,7 @@ class ContactCreate(BaseModel):
 
 
 class ContactUpdate(BaseModel):
+    group_ids: list[int] | None = None
     name: str | None = None
     phone: str | None = None
     country_code: str | None = None
@@ -36,7 +37,7 @@ class ContactUpdate(BaseModel):
 
 class GroupCreate(BaseModel):
     name: str
-    description: str = ""
+    description: str = Field("", max_length=2000)
     color: str = "#128C7E"
 
 
@@ -48,13 +49,13 @@ class ConsentUpdateRequest(BaseModel):
     notes: str = ""
 
 
-class SuppressionCreate(BaseModel):
-    phone: str
-    reason: str = "Unsubscribed / Opted out"
-    source: str = "manual"
-
-
 class TemplateCreate(BaseModel):
+    header: str = Field("", max_length=100)
+    footer: str = Field("", max_length=160)
+    language: str = Field("EN", max_length=10)
+    status: str = Field("Ready", pattern="^(Ready|Draft|Archived)$")
+    link: str = Field("", max_length=350, pattern="^(https://[^ ]+|)$")
+    link_label: str = Field("", max_length=40)
     name: str
     category: str = "Custom"
     body: str
@@ -63,6 +64,12 @@ class TemplateCreate(BaseModel):
 
 
 class TemplateUpdate(BaseModel):
+    header: str | None = Field(None, max_length=100)
+    footer: str | None = Field(None, max_length=160)
+    language: str | None = Field(None, max_length=10)
+    status: str | None = Field(None, pattern="^(Ready|Draft|Archived)$")
+    link: str | None = Field(None, max_length=350, pattern="^(https://[^ ]+|)$")
+    link_label: str | None = Field(None, max_length=40)
     name: str | None = None
     category: str | None = None
     body: str | None = None
@@ -72,9 +79,9 @@ class TemplateUpdate(BaseModel):
 
 class CampaignCreate(BaseModel):
     name: str
-    client_name: str = ""
-    description: str = ""
-    campaign_type: str = "Follow-up"
+    client_name: str = Field("", max_length=150)
+    description: str = Field("", max_length=2000)
+    campaign_type: str = Field("Follow-up", max_length=80)
     start_date: str | None = None
     daily_limit: int = Field(default=70, ge=1, le=5000)
     skip_weekends: bool = False
@@ -85,45 +92,18 @@ class CampaignCreate(BaseModel):
     opt_out_text: str = "Reply STOP to opt out of future messages."
     media_filename: str | None = None
     group_id: int | None = None
-    contact_ids: list[int] | None = None
-
-
-class CampaignUpdate(BaseModel):
-    name: str | None = None
-    client_name: str | None = None
-    description: str | None = None
-    campaign_type: str | None = None
-    status: str | None = None
-    daily_limit: int | None = Field(default=None, ge=1, le=5000)
-    skip_weekends: bool | None = None
+    contact_ids: list[int] | None = Field(None, max_length=50000)
+    expected_count: int | None = Field(None, ge=1, le=50000)
 
 
 class BatchPlanPreviewRequest(BaseModel):
-    eligible_count: int = Field(ge=0)
+    eligible_count: int = Field(ge=0, le=50000)
     daily_limit: int = Field(ge=1)
     start_date: str
     skip_weekends: bool = False
-
-
-class RegenerateBatchesRequest(BaseModel):
-    daily_limit: int = Field(ge=1, le=5000)
 
 
 class OutcomeRequest(BaseModel):
     outcome: str
     error_reason: str = ""
     notes: str = ""
-
-
-class SimulateRequest(BaseModel):
-    count: int = Field(default=10, ge=1, le=200)
-    failure_rate: float = Field(default=0.05, ge=0.0, le=0.5)
-
-
-class OpenChatRequest(BaseModel):
-    phone: str
-    message: str
-
-
-class SettingsUpdateRequest(BaseModel):
-    values: dict[str, Any]

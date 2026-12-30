@@ -1,488 +1,458 @@
-"""Contacts, Excel/CSV import, groups, consent, and suppression list routes."""
-from __future__ import annotations
-
-import json
-from pathlib import Path
-from typing import Any
-
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, Response
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
-
-from app.config import settings
-from app.database import get_db
-from app.models import (
-    ConsentRecord,
-    Contact,
-    ContactGroup,
-    ContactGroupMember,
-    ImportHistory,
-    SuppressionEntry,
-)
-from app.schemas import (
-    ConsentUpdateRequest,
-    ContactCreate,
-    ContactUpdate,
-    GroupCreate,
-    SuppressionCreate,
-)
-from app.services.consent_service import (
-    add_to_suppression_list,
-    normalize_consent_status,
-    record_consent_change,
-)
+import io, csv, json, re
+from fastapi import APIRouter, Depends, HTTPException, Form, UploadFile, Response
+from pydantic import BaseModel, Field
+import openpyxl
+from app.database import Workspace, get_db, check, uid, stamp, search
+from app.schemas import ContactCreate, ContactUpdate, GroupCreate, ConsentUpdateRequest
 from app.services.contact_service import (
-    generate_sample_excel_bytes,
-    import_contacts_from_file,
     preview_upload,
+    blank_import_workbook,
+    read_spreadsheet_rows,
+    STANDARD_FIELDS,
 )
-from app.services.settings_service import get_setting, is_demo_mode, log_activity
+from app.services.consent_service import normalize_consent_status
 from app.utils.phone import normalize_phone
-from app.utils.security import ensure_within_dir, sanitize_text_input
+from app.utils.security import sanitize_csv_cell, safe_filename
 
-router = APIRouter(prefix="/api", tags=["contacts"])
-
-MAX_UPLOAD_BYTES = 15 * 1024 * 1024
-
-
-def _serialize_contact(c: Contact) -> dict[str, Any]:
-    return {
-        "id": c.id,
-        "name": c.name,
-        "phone": c.phone,
-        "raw_phone": c.raw_phone,
-        "country_code": c.country_code,
-        "company": c.company,
-        "email": c.email,
-        "city": c.city,
-        "consent_status": c.consent_status,
-        "consent_date": c.consent_date,
-        "consent_source": c.consent_source,
-        "consent_verified": c.consent_verified,
-        "eligible": c.consent_status == "opted_in" and bool(c.consent_source or c.consent_verified),
-        "notes": c.notes,
-        "tags": c.tags,
-        "is_demo": c.is_demo,
-        "created_at": c.created_at.isoformat(),
-        "updated_at": c.updated_at.isoformat(),
-    }
+router = APIRouter(prefix="/api")
+DB = Depends(get_db)
 
 
-@router.get("/contacts/sample-template")
-def download_sample_template():
-    data = generate_sample_excel_bytes()
+def download(data, name):
     return Response(
-        content=data,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": 'attachment; filename="hk_connect_sample_contacts.xlsx"'},
+        data,
+        media_type="text/csv"
+        if name.endswith(".csv")
+        else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
     )
 
 
-@router.post("/contacts/preview-upload")
-async def preview_contact_upload(file: UploadFile = File(...)):
-    ext = Path(file.filename or "").suffix.lower()
-    if ext not in (".xlsx", ".xlsm", ".csv"):
-        raise HTTPException(400, "Only .xlsx and .csv files are supported.")
-    content = await file.read()
-    if len(content) > MAX_UPLOAD_BYTES:
-        raise HTTPException(400, "File exceeds 15 MB limit.")
-    try:
-        return preview_upload(content, file.filename or "upload.xlsx")
-    except Exception as exc:
-        raise HTTPException(400, f"Could not parse spreadsheet: {exc}")
+def export_rows(rows, fields, name, fmt="csv"):
+    check(fmt in ["xlsx", "csv"])
+    if fmt == "csv":
+        out = io.StringIO()
+        write = csv.writer(out).writerow
+    else:
+        wb = openpyxl.Workbook(write_only=True)
+        write = wb.create_sheet().append
+    write(fields)
+    for r in rows:
+        write([sanitize_csv_cell(r.get(k, "")) for k in fields])
+    if fmt == "xlsx":
+        out = io.BytesIO()
+        wb.save(out)
+        return download(out.getvalue(), name + ".xlsx")
+    return download(out.getvalue().encode("utf-8-sig"), name + ".csv")
 
 
-@router.post("/contacts/import")
-async def import_contacts(
-    file: UploadFile = File(...),
-    column_mapping: str = Form(default=""),
-    group_name: str = Form(default=""),
-    default_country_code: str = Form(default=""),
-    demo: bool | None = Form(default=None),
-    db: Session = Depends(get_db),
-):
-    ext = Path(file.filename or "").suffix.lower()
-    if ext not in (".xlsx", ".xlsm", ".csv"):
-        raise HTTPException(400, "Only .xlsx and .csv files are supported.")
-    content = await file.read()
-    if len(content) > MAX_UPLOAD_BYTES:
-        raise HTTPException(400, "File exceeds 15 MB limit.")
-
-    mapping_dict = None
-    if column_mapping.strip():
-        try:
-            mapping_dict = json.loads(column_mapping)
-        except json.JSONDecodeError:
-            raise HTTPException(400, "Invalid column mapping JSON.")
-
-    use_demo = is_demo_mode(db) if demo is None else demo
-    try:
-        result = import_contacts_from_file(
-            db,
-            file_bytes=content,
-            filename=file.filename or "upload.xlsx",
-            column_mapping=mapping_dict,
-            group_name=group_name or None,
-            default_country_code=default_country_code or None,
-            is_demo=use_demo,
-        )
-        db.commit()
-        return result
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(400, str(exc))
+def block(db, phone):
+    if not db.one("blocked", {"phone": phone}, False):
+        db.insert("blocked", dict(phone=phone))
+    db.change(
+        "contacts",
+        {"phone": phone},
+        eligible=False,
+        consent_status="opted_out",
+        consent_verified=False,
+    )
 
 
-@router.get("/imports/history")
-def get_import_history(demo: bool | None = None, db: Session = Depends(get_db)):
-    use_demo = is_demo_mode(db) if demo is None else demo
-    rows = db.scalars(
-        select(ImportHistory).where(ImportHistory.is_demo == use_demo).order_by(ImportHistory.created_at.desc()).limit(50)
-    ).all()
-    return [
-        {
-            "id": r.id,
-            "filename": r.filename,
-            "file_type": r.file_type,
-            "total_rows": r.total_rows,
-            "valid_contacts": r.valid_contacts,
-            "invalid_contacts": r.invalid_contacts,
-            "duplicate_contacts": r.duplicate_contacts,
-            "eligible_contacts": r.eligible_contacts,
-            "excluded_contacts": r.excluded_contacts,
-            "rejected_file": r.rejected_file_path,
-            "group_name": r.group_name,
-            "created_at": r.created_at.isoformat(),
-        }
-        for r in rows
-    ]
+def clean(db, values, blocked=None):
+    v = {k: x.strip() if isinstance(x, str) else x for k, x in values.items()}
+    check(
+        all(len(x) <= 2000 for x in v.values() if isinstance(x, str)),
+        "Contact field too long.",
+    )
+    phone, cc, err = normalize_phone(
+        v["phone"], v.get("country_code"), db.prefs["default_country_code"]
+    )
+    check(phone, err)
+    status = normalize_consent_status(v["consent_status"])
+    if blocked is None:
+        blocked = {phone} if db.one("blocked", {"phone": phone}, False) else set()
+    if phone in blocked:
+        status = "opted_out"
+    eligible = status == "opted_in" and bool(v["consent_source"])
+    check(status != "opted_in" or eligible, "Enter the documented opt-in source.")
+    v.update(
+        phone=phone,
+        raw_phone=v["phone"],
+        country_code=cc,
+        consent_status=status,
+        consent_verified=eligible,
+        eligible=eligible,
+        updated_at=stamp(),
+    )
+    return v
 
 
-@router.get("/imports/rejected/{filename}")
-def download_rejected_file(filename: str):
-    if "/" in filename or "\\" in filename or ".." in filename:
-        raise HTTPException(400, "Invalid filename.")
-    try:
-        path = ensure_within_dir(settings.exports_path / filename, settings.exports_path)
-    except ValueError:
-        raise HTTPException(403, "Forbidden file path.")
-    if not path.exists():
-        raise HTTPException(404, "Rejected rows file not found.")
-    return FileResponse(path, filename=filename)
+def save(db, v, key=None):
+    groups = set(v["group_ids"])
+    check(
+        not groups or db.count("groups", {"id": {"$in": list(groups)}}) == len(groups),
+        "Group not found.",
+    )
+    row = clean(db, v)
+    if key:
+        db.change("contacts", key, **row)
+    else:
+        key = db.insert("contacts", row)["id"]
+    if row["consent_status"] == "opted_out":
+        block(db, row["phone"])
+    db.insert(
+        "consents",
+        dict(
+            contact_id=key,
+            status=row["consent_status"],
+            source=row["consent_source"],
+            actor_id=db.user["id"],
+        ),
+    )
+    db.log(
+        "consent",
+        "contact",
+        "Contact saved",
+        contact_id=key,
+        status=row["consent_status"],
+    )
+    return db.one("contacts", key)
 
 
 @router.get("/contacts")
-def list_contacts(
+def contacts(
     search: str = "",
     consent_status: str = "all",
     group_id: int | None = None,
     page: int = 1,
-    page_size: int = 50,
-    demo: bool | None = None,
-    db: Session = Depends(get_db),
+    page_size: int = 25,
+    db: Workspace = DB,
 ):
-    use_demo = is_demo_mode(db) if demo is None else demo
-    page = max(1, page)
-    page_size = max(1, min(page_size, 200))
-
-    stmt = select(Contact).where(Contact.is_demo == use_demo)
+    check(page >= 1 and 1 <= page_size <= 500)
+    q = contact_search(search, "phone name company city tags email")
+    if consent_status not in ("", "all"):
+        q["consent_status"] = consent_status
     if group_id:
-        stmt = stmt.join(ContactGroupMember, ContactGroupMember.contact_id == Contact.id).where(
-            ContactGroupMember.group_id == group_id
-        )
-    if consent_status and consent_status != "all":
-        stmt = stmt.where(Contact.consent_status == consent_status)
-    if search.strip():
-        like = f"%{search.strip()}%"
-        stmt = stmt.where(
-            (Contact.name.ilike(like))
-            | (Contact.phone.ilike(like))
-            | (Contact.company.ilike(like))
-            | (Contact.city.ilike(like))
-            | (Contact.tags.ilike(like))
-        )
-
-    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-    rows = db.scalars(
-        stmt.order_by(Contact.id.desc()).offset((page - 1) * page_size).limit(page_size)
-    ).all()
+        q["group_ids"] = group_id
     return {
-        "total": total,
-        "page": page,
-        "page_size": page_size,
-        "items": [_serialize_contact(c) for c in rows],
+        "total": db.count("contacts", q),
+        "items": list(
+            db.find("contacts", q)
+            .sort([("created_at", -1), ("id", 1)])
+            .skip((page - 1) * page_size)
+            .limit(page_size)
+        ),
     }
 
 
+contact_search = search
+
+
 @router.post("/contacts", status_code=201)
-def create_contact(payload: ContactCreate, demo: bool | None = None, db: Session = Depends(get_db)):
-    use_demo = is_demo_mode(db) if demo is None else demo
-    default_cc = payload.country_code or str(get_setting(db, "default_country_code", "+91"))
-    norm_phone, resolved_cc, err = normalize_phone(payload.phone, default_cc, default_country_code=default_cc)
-    if err or not norm_phone:
-        raise HTTPException(400, err or "Invalid phone number.")
-
-    existing = db.scalar(
-        select(Contact).where(Contact.phone == norm_phone, Contact.is_demo == use_demo)
-    )
-    if existing:
-        raise HTTPException(409, f"A contact with phone {norm_phone} already exists.")
-
-    c_status = normalize_consent_status(payload.consent_status)
-    contact = Contact(
-        name=sanitize_text_input(payload.name, 160),
-        phone=norm_phone,
-        raw_phone=payload.phone,
-        country_code=resolved_cc,
-        company=sanitize_text_input(payload.company, 160),
-        email=sanitize_text_input(payload.email, 160),
-        city=sanitize_text_input(payload.city, 120),
-        consent_status=c_status,
-        consent_date=payload.consent_date,
-        consent_source=sanitize_text_input(payload.consent_source, 200),
-        consent_verified=c_status == "opted_in" and bool(payload.consent_source),
-        notes=sanitize_text_input(payload.notes, 1000),
-        tags=sanitize_text_input(payload.tags, 300),
-        is_demo=use_demo,
-    )
-    db.add(contact)
-    db.flush()
-
-    db.add(
-        ConsentRecord(
-            contact_id=contact.id,
-            status=c_status,
-            consent_date=payload.consent_date,
-            source=payload.consent_source or "manual_entry",
-            verified_by="local_user",
-        )
-    )
-    if c_status == "opted_out":
-        add_to_suppression_list(db, phone=norm_phone, contact_id=contact.id, source="manual_entry", is_demo=use_demo)
-
-    for gid in payload.group_ids:
-        db.add(ContactGroupMember(group_id=gid, contact_id=contact.id))
-
-    db.commit()
-    return _serialize_contact(contact)
+def create(d: ContactCreate, db: Workspace = DB):
+    with db.atomic():
+        return save(db, d.model_dump())
 
 
-@router.put("/contacts/{contact_id}")
-def update_contact(contact_id: int, payload: ContactUpdate, db: Session = Depends(get_db)):
-    contact = db.get(Contact, contact_id)
-    if not contact:
-        raise HTTPException(404, "Contact not found.")
+def edit(db, key, values):
+    old = db.one("contacts", key)
+    if (
+        values.get("phone", old["phone"]) != old["phone"]
+        and "consent_source" not in values
+    ):
+        values.update(consent_status="pending", consent_source="")
+    return save(db, ContactCreate.model_validate({**old, **values}).model_dump(), key)
 
-    if payload.phone is not None:
-        norm_phone, resolved_cc, err = normalize_phone(
-            payload.phone, payload.country_code or contact.country_code
-        )
-        if err or not norm_phone:
-            raise HTTPException(400, err or "Invalid phone number.")
-        contact.phone = norm_phone
-        contact.country_code = resolved_cc
-    elif payload.country_code is not None:
-        contact.country_code = payload.country_code
 
-    for field in ("name", "company", "email", "city", "notes", "tags"):
-        val = getattr(payload, field)
-        if val is not None:
-            setattr(contact, field, sanitize_text_input(val, 1000 if field == "notes" else 200))
+@router.put("/contacts/{key}")
+def update(key: int, d: ContactUpdate, db: Workspace = DB):
+    with db.atomic():
+        return edit(db, key, d.model_dump(exclude_none=True))
 
-    if payload.consent_status is not None or payload.consent_source is not None:
-        record_consent_change(
+
+@router.post("/contacts/{key}/consent")
+def consent(key: int, d: ConsentUpdateRequest, db: Workspace = DB):
+    with db.atomic():
+        return edit(
             db,
-            contact,
-            status=payload.consent_status or contact.consent_status,
-            source=payload.consent_source if payload.consent_source is not None else contact.consent_source,
-            consent_date=payload.consent_date or contact.consent_date,
-            notes="Updated from contacts editor",
+            key,
+            dict(
+                consent_status=d.status,
+                consent_source=d.source,
+                consent_date=d.consent_date,
+            ),
         )
 
-    db.commit()
-    return _serialize_contact(contact)
+
+@router.get("/contacts/{key}/consent-history")
+def history(key: int, db: Workspace = DB):
+    return list(db.find("consents", dict(contact_id=key)))
 
 
-@router.delete("/contacts/{contact_id}")
-def delete_contact(contact_id: int, db: Session = Depends(get_db)):
-    contact = db.get(Contact, contact_id)
-    if not contact:
-        raise HTTPException(404, "Contact not found.")
-    db.delete(contact)
-    log_activity(
-        db,
-        category="contact",
-        action="contact_deleted",
-        severity="info",
-        summary=f"Deleted contact '{contact.name or contact.id}'",
-        is_demo=contact.is_demo,
-    )
-    db.commit()
-    return {"deleted": True, "id": contact_id}
+@router.delete("/contacts/{key}")
+def delete(key: int, db: Workspace = DB):
+    with db.atomic():
+        db.one("contacts", key)
+        db.delete("contacts", dict(id=key))
+        db.log("consent", "deleted", "Contact removed", contact_id=key)
+    return {"ok": True}
 
 
-@router.post("/contacts/{contact_id}/consent")
-def update_contact_consent(contact_id: int, payload: ConsentUpdateRequest, db: Session = Depends(get_db)):
-    contact = db.get(Contact, contact_id)
-    if not contact:
-        raise HTTPException(404, "Contact not found.")
-    rec = record_consent_change(
-        db,
-        contact,
-        status=payload.status,
-        source=payload.source,
-        consent_date=payload.consent_date,
-        verified_by=payload.verified_by,
-        notes=payload.notes,
-    )
-    db.commit()
-    return {"contact": _serialize_contact(contact), "consent_record_id": rec.id}
-
-
-@router.get("/contacts/{contact_id}/consent-history")
-def get_consent_history(contact_id: int, db: Session = Depends(get_db)):
-    rows = db.scalars(
-        select(ConsentRecord)
-        .where(ConsentRecord.contact_id == contact_id)
-        .order_by(ConsentRecord.created_at.desc())
-    ).all()
-    return [
-        {
-            "id": r.id,
-            "status": r.status,
-            "consent_date": r.consent_date,
-            "source": r.source,
-            "verified_by": r.verified_by,
-            "notes": r.notes,
-            "created_at": r.created_at.isoformat(),
-        }
-        for r in rows
-    ]
-
-
-# Groups
 @router.get("/groups")
-def list_groups(demo: bool | None = None, db: Session = Depends(get_db)):
-    use_demo = is_demo_mode(db) if demo is None else demo
-    groups = db.scalars(
-        select(ContactGroup).where(ContactGroup.is_demo == use_demo).order_by(ContactGroup.created_at.desc())
-    ).all()
-    result = []
-    for g in groups:
-        total = (
-            db.scalar(
-                select(func.count(ContactGroupMember.id)).where(ContactGroupMember.group_id == g.id)
-            )
-            or 0
-        )
-        eligible = (
-            db.scalar(
-                select(func.count(ContactGroupMember.id))
-                .join(Contact, Contact.id == ContactGroupMember.contact_id)
-                .where(
-                    ContactGroupMember.group_id == g.id,
-                    Contact.consent_status == "opted_in",
-                    Contact.consent_source != "",
-                )
-            )
-            or 0
-        )
-        result.append(
-            {
-                "id": g.id,
-                "name": g.name,
-                "description": g.description,
-                "color": g.color,
-                "total_members": total,
-                "eligible_members": eligible,
-                "created_at": g.created_at.isoformat(),
-            }
-        )
-    return result
+def groups(db: Workspace = DB):
+    data = {
+        g["id"]: {**g, "total_members": 0, "eligible_members": 0}
+        for g in db.find("groups")
+    }
+    for c in db.find("contacts", {}, {"group_ids": 1, "eligible": 1}):
+        for gid in set(c["group_ids"]):
+            if gid in data:
+                data[gid]["total_members"] += 1
+                data[gid]["eligible_members"] += int(c["eligible"])
+    return list(data.values())
+
+
+def new_group(db, d):
+    name = d.name.strip()
+    check(0 < len(name) <= 100, "Enter a group name up to 100 characters.")
+    return db.insert(
+        "groups",
+        dict(name=name, key=name.casefold(), color=d.color, description=d.description),
+    )
 
 
 @router.post("/groups", status_code=201)
-def create_group(payload: GroupCreate, demo: bool | None = None, db: Session = Depends(get_db)):
-    use_demo = is_demo_mode(db) if demo is None else demo
-    clean_name = sanitize_text_input(payload.name, 120)
-    if not clean_name:
-        raise HTTPException(400, "Group name is required.")
-    existing = db.scalar(
-        select(ContactGroup).where(ContactGroup.name == clean_name, ContactGroup.is_demo == use_demo)
-    )
-    if existing:
-        raise HTTPException(409, "Group with this name already exists.")
-    g = ContactGroup(
-        name=clean_name,
-        description=sanitize_text_input(payload.description, 500),
-        color=payload.color,
-        is_demo=use_demo,
-    )
-    db.add(g)
-    db.commit()
-    return {"id": g.id, "name": g.name, "description": g.description, "color": g.color}
+def create_group(d: GroupCreate, db: Workspace = DB):
+    with db.atomic():
+        return new_group(db, d)
 
 
-@router.delete("/groups/{group_id}")
-def delete_group(group_id: int, db: Session = Depends(get_db)):
-    g = db.get(ContactGroup, group_id)
-    if not g:
-        raise HTTPException(404, "Group not found.")
-    db.delete(g)
-    db.commit()
-    return {"deleted": True}
+@router.delete("/groups/{gid}")
+def delete_group(gid: int, db: Workspace = DB):
+    with db.atomic():
+        db.delete("groups", dict(id=gid))
+        db.update("contacts", dict(group_ids=gid), {"$pull": {"group_ids": gid}})
+    return {"ok": True}
 
 
-# Suppression / Global Opt-Out list
-@router.get("/suppression")
-def list_suppression(demo: bool | None = None, db: Session = Depends(get_db)):
-    use_demo = is_demo_mode(db) if demo is None else demo
-    rows = db.scalars(
-        select(SuppressionEntry)
-        .where(SuppressionEntry.is_demo == use_demo)
-        .order_by(SuppressionEntry.suppressed_at.desc())
-    ).all()
-    return [
-        {
-            "id": r.id,
-            "phone": r.phone,
-            "contact_id": r.contact_id,
-            "reason": r.reason,
-            "source": r.source,
-            "suppressed_at": r.suppressed_at.isoformat(),
+class Members(BaseModel):
+    contact_ids: list[int]
+    remove: bool = False
+
+
+@router.post("/groups/{gid}/members")
+def members(gid: int, d: Members, db: Workspace = DB):
+    with db.atomic():
+        db.one("groups", gid)
+        return {
+            "changed": db.update(
+                "contacts",
+                {"id": {"$in": d.contact_ids}},
+                {"$pull" if d.remove else "$addToSet": {"group_ids": gid}},
+            )
         }
-        for r in rows
-    ]
 
 
-@router.post("/suppression", status_code=201)
-def add_suppression(payload: SuppressionCreate, demo: bool | None = None, db: Session = Depends(get_db)):
-    use_demo = is_demo_mode(db) if demo is None else demo
-    norm_phone, _, err = normalize_phone(payload.phone)
-    if err or not norm_phone:
-        raise HTTPException(400, err or "Invalid phone number.")
-    contact = db.scalar(select(Contact).where(Contact.phone == norm_phone, Contact.is_demo == use_demo))
-    entry = add_to_suppression_list(
-        db,
-        phone=norm_phone,
-        contact_id=contact.id if contact else None,
-        reason=sanitize_text_input(payload.reason, 255),
-        source=sanitize_text_input(payload.source, 120),
-        is_demo=use_demo,
+@router.get("/contacts/export")
+def export(db: Workspace = DB):
+    return export_rows(db.find("contacts"), STANDARD_FIELDS + ["tags"], "contacts")
+
+
+@router.get("/contacts/import-template")
+def blank_template():
+    return download(blank_import_workbook(), "contacts-template.xlsx")
+
+
+def read(file, preview=False):
+    data = file.file.read(15000001)
+    check(0 < len(data) <= 15000000, "Select a valid file up to 15 MB.")
+    try:
+        return (preview_upload if preview else read_spreadsheet_rows)(
+            data, file.filename
+        )
+    except Exception:
+        raise HTTPException(422, "Check CSV or Excel format and the 50,000 row limit.")
+
+
+@router.post("/contacts/preview-upload")
+def preview(file: UploadFile):
+    return read(file, True)
+
+
+def bulk(db, rows, group=None, manual=False):
+    known = {
+        x["phone"]: x
+        for x in db.find("contacts", {}, {"phone": 1, "id": 1, "eligible": 1})
+    }
+    blocked = {x["phone"] for x in db.find("blocked")}
+    ids = []
+    seen = set()
+    bad = []
+    added = []
+    duplicates = 0
+    events = []
+    existing = []
+    for idx, v in enumerate(rows, 1):
+        try:
+            row = clean(db, ContactCreate(**v).model_dump(), blocked)
+        except HTTPException as e:
+            bad.append(dict(row=idx, phone=v["phone"][:100], reason=e.detail))
+            continue
+        phone = row["phone"]
+        if phone in seen or phone in known:
+            duplicates += 1
+            if not manual and row["consent_status"] == "opted_out":
+                blocked.add(phone)
+                block(db, phone)
+            if phone in seen:
+                continue
+            if group:
+                existing.append(known[phone]["id"])
+            if manual and not known[phone]["eligible"]:
+                bad.append(
+                    dict(
+                        row=idx, phone=phone, reason="Existing contact is not opted in"
+                    )
+                )
+            elif known[phone]["eligible"] and phone not in blocked:
+                ids.append(known[phone]["id"])
+            seen.add(phone)
+            continue
+        seen.add(phone)
+        if manual and phone in blocked:
+            bad.append(dict(row=idx, phone=phone, reason="Opted out"))
+            continue
+        if row["consent_status"] == "opted_out" and phone not in blocked:
+            block(db, phone)
+            blocked.add(phone)
+        row.update(id=uid(), created_at=stamp(), group_ids=[group] if group else [])
+        added.append(row)
+        if row["eligible"]:
+            ids.append(row["id"])
+    for row in added:
+        if row["phone"] in blocked:
+            row.update(
+                eligible=False, consent_status="opted_out", consent_verified=False
+            )
+        events.append(
+            dict(
+                contact_id=row["id"],
+                created_at=stamp(),
+                status=row["consent_status"],
+                source=row["consent_source"],
+                actor_id=db.user["id"],
+            )
+        )
+    db.many("contacts", added)
+    db.many("consents", events)
+    if existing:
+        db.update(
+            "contacts", {"id": {"$in": existing}}, {"$addToSet": {"group_ids": group}}
+        )
+    return ids, bad, len(added), duplicates, sum(int(x["eligible"]) for x in added)
+
+
+class Numbers(BaseModel):
+    text: str = Field(max_length=250000)
+    source: str = Field(max_length=200)
+
+
+@router.post("/contacts/numbers")
+def numbers(d: Numbers, db: Workspace = DB):
+    entries = [s.strip() for s in re.split("[,;\n\r\t，]+", d.text) if s.strip()]
+    check(
+        d.source.strip() and 1 <= len(entries) <= 10000,
+        "Enter a consent source and 1–10,000 numbers.",
     )
-    if contact:
-        contact.consent_status = "opted_out"
-        contact.consent_verified = False
-    db.commit()
-    return {"id": entry.id, "phone": entry.phone, "reason": entry.reason}
+    with db.atomic():
+        ids, bad, n, dup, _ = bulk(
+            db,
+            [
+                dict(phone=s, consent_status="opted_in", consent_source=d.source)
+                for s in entries
+            ],
+            manual=True,
+        )
+        db.log("import", "numbers", f"{n} contacts added, {len(ids)} selected")
+    return dict(ids=ids, issues=bad, added=n, duplicates=dup)
 
 
-@router.delete("/suppression/{entry_id}")
-def remove_suppression(entry_id: int, db: Session = Depends(get_db)):
-    entry = db.get(SuppressionEntry, entry_id)
-    if not entry:
-        raise HTTPException(404, "Suppression entry not found.")
-    db.delete(entry)
-    db.commit()
-    return {"deleted": True}
+@router.post("/contacts/import")
+def upload(
+    file: UploadFile,
+    column_mapping: str = Form(...),
+    group_name: str = Form(""),
+    db: Workspace = DB,
+):
+    headers, rows = read(file)
+    try:
+        m = json.loads(column_mapping)
+    except ValueError:
+        m = {}
+    check(
+        isinstance(m, dict)
+        and m.get("phone") in headers
+        and all(isinstance(v, str) for v in m.values()),
+        "Map the phone column.",
+    )
+    name = group_name.strip()
+    with db.atomic():
+        group = (
+            (
+                db.one("groups", dict(key=name.casefold()), False)
+                or new_group(db, GroupCreate(name=name))
+            )
+            if name
+            else {}
+        )
+        data = [{k: r.get(m.get(k), "") or "" for k in STANDARD_FIELDS} for r in rows]
+        _, bad, n, dup, eligible = bulk(db, data, group.get("id"))
+        key = uid()
+        db.many("rejected", [dict(import_id=key, **x) for x in bad])
+        result = db.insert(
+            "imports",
+            dict(
+                id=key,
+                import_id=key,
+                filename=safe_filename(file.filename),
+                total_rows=len(rows),
+                valid_contacts=n,
+                eligible_contacts=eligible,
+                invalid_contacts=len(bad),
+                duplicate_contacts=dup,
+                excluded_contacts=n - eligible,
+                rejected_file=str(key) if bad else None,
+                group_id=group.get("id"),
+                group_name=name,
+                imported_at=stamp(),
+            ),
+        )
+        db.log("import", "upload", f"{n} contacts imported", import_id=key)
+        return result
+
+
+@router.get("/imports/history")
+def imports(db: Workspace = DB):
+    return list(db.find("imports").sort("created_at", -1))
+
+
+@router.get("/imports/rejected/{key}")
+def rejected(key: int, db: Workspace = DB):
+    return export_rows(
+        db.find("rejected", dict(import_id=key)), ["row", "phone", "reason"], "rejected"
+    )
+
+
+@router.get("/contacts/audience")
+def audience(db: Workspace = DB):
+    fields = {
+        "_id": 0,
+        "id": 1,
+        "phone": 1,
+        "name": 1,
+        "company": 1,
+        "email": 1,
+        "group_ids": 1,
+        "city": 1,
+    }
+    return list(db.find("contacts", {"eligible": True}, fields).sort("name", 1))

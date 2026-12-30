@@ -1,118 +1,143 @@
-"""FastAPI entrypoint for HK Connect – WhatsApp Campaign Manager."""
-from __future__ import annotations
+"""Single-origin HTTP entry point. All workspace routers require an active account."""
 
-import logging
 from contextlib import asynccontextmanager
-from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import Depends, FastAPI, Request, HTTPException
+from fastapi.responses import JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
-
+from pymongo.errors import DuplicateKeyError, PyMongoError
+from app.database import setup, mongo
 from app.config import settings
-from app.database import SessionLocal
-from app.migrations import run_migrations
-from app.routes import admin, auth, batches, campaigns, contacts, dashboard, reports, settings as settings_route, templates, user, whatsapp
-from app.services.backup_service import create_backup
-from app.services.settings_service import get_setting
-
-# Configure local file logging
-settings.ensure_storage_dirs()
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    handlers=[
-        logging.FileHandler(settings.logs_path / "hk_connect.log", encoding="utf-8"),
-        logging.StreamHandler(),
-    ],
+from app.routes import (
+    admin,
+    auth,
+    campaigns,
+    contacts,
+    reports,
+    settings as preferences,
+    templates,
+    whatsapp,
 )
-logger = logging.getLogger("hk_connect")
+from app.routes.auth import require_current_user
+from app.routes.admin import bootstrap_admin
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI):
-    logger.info("Initializing HK Connect database and storage...")
-    run_migrations()
-    # Optional automatic startup backup
-    try:
-        with SessionLocal() as db:
-            if get_setting(db, "auto_local_backup", True) and settings.db_file.exists():
-                create_backup(db, backup_type="auto", notes="Automatic startup backup")
-                db.commit()
-    except Exception as exc:
-        logger.warning("Startup auto-backup skipped: %s", exc)
-    yield
-    logger.info("Shutting down HK Connect cleanly.")
+async def lifespan(app):
+    if (
+        not settings.smtp_host
+        or not settings.smtp_from
+        or len(settings.otp_secret) < 32
+        or len(settings.bridge_secret) < 32
+    ):
+        raise RuntimeError(
+            "Configure SMTP_HOST, SMTP_FROM, OTP_SECRET and BRIDGE_SECRET."
+        )
+    setup()
+    bootstrap_admin()
+    from app.database import Workspace, col
+    from app.routes.settings import snapshot
+
+    for user in col("users").find({"prefs.auto_local_backup": True}):
+        db = Workspace(user)
+        with db.atomic():
+            snapshot(db, "auto")
+    from app.services.access import monitor
+
+    with monitor(mongo()):
+        yield
+    mongo().client.close()
+    mongo.cache_clear()
 
 
 app = FastAPI(
-    title="HK Connect – WhatsApp Campaign Manager",
-    description="Local-only internal REST API for consent-based WhatsApp Web campaign management.",
-    version="1.0.0",
+    title="HK Connect",
+    version="3.1",
     lifespan=lifespan,
-)
-
-# Restrict CORS strictly to localhost origins
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[
-        "http://127.0.0.1:8000",
-        "http://localhost:8000",
-        "http://127.0.0.1:5173",
-        "http://localhost:5173",
-    ],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
 )
 
 
-@app.exception_handler(Exception)
-async def global_exception_handler(_request: Request, exc: Exception):
-    logger.exception("Unhandled error: %s", exc)
-    return JSONResponse(status_code=500, content={"detail": "Internal server error. Check local logs for details."})
-
-
-# Register internal API routers
-app.include_router(auth.router, prefix="/api")
-app.include_router(user.router, prefix="/api")
-app.include_router(admin.router, prefix="/api")
-app.include_router(dashboard.router)
-app.include_router(whatsapp.router)
-app.include_router(contacts.router)
-app.include_router(templates.router)
-app.include_router(campaigns.router)
-app.include_router(batches.router)
-app.include_router(reports.router)
-app.include_router(settings_route.router)
-
-# Serve built React frontend statically if present
-dist_dir: Path = settings.frontend_dist_path
-if (dist_dir / "assets").exists():
-    app.mount("/assets", StaticFiles(directory=str(dist_dir / "assets")), name="assets")
-
-
-@app.get("/{full_path:path}")
-def serve_spa(full_path: str):
-    if full_path.startswith("api/"):
-        raise HTTPException(404, "API endpoint not found.")
-    index_file = dist_dir / "index.html"
-    if full_path:
-        candidate = (dist_dir / full_path).resolve()
-        try:
-            candidate.relative_to(dist_dir.resolve())
-            if candidate.is_file():
-                return FileResponse(candidate)
-        except ValueError:
-            raise HTTPException(403, "Forbidden.")
-    if index_file.exists():
-        return FileResponse(index_file)
-    return JSONResponse(
+@app.middleware("http")
+async def protect(request: Request, call_next):
+    if (
+        request.method not in {"GET", "HEAD", "OPTIONS"}
+        and request.headers.get("x-hk-request") != "1"
+    ):
+        return JSONResponse({"detail": "Use the HK Connect application."}, 403)
+    if int(request.headers.get("content-length", "0")) > 16 * 1024 * 1024:
+        return JSONResponse({"detail": "Upload exceeds 15 MB."}, 413)
+    response = await call_next(request)
+    response.headers.update(
         {
-            "app": "HK Connect",
-            "status": "Backend running",
-            "docs": "/docs",
-            "note": "Frontend build not found in frontend/dist. Run setup.bat or npm run build.",
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+            "X-Frame-Options": "DENY",
+            "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
         }
     )
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.exception_handler(DuplicateKeyError)
+async def conflict(request, exc):
+    return JSONResponse(
+        {"detail": "This record already exists or is used by another record."}, 409
+    )
+
+
+@app.exception_handler(PyMongoError)
+async def db_error(request, exc):
+    if exc.has_error_label("TransientTransactionError"):
+        return JSONResponse({"detail": "Concurrent change. Refresh and retry."}, 409)
+    return JSONResponse(
+        {"detail": "Database unavailable. Check status before retrying."}, 503
+    )
+
+
+@app.get("/api/health")
+def health():
+    mongo().command("ping")
+    return {"status": "ok", "version": "3.1"}
+
+
+app.include_router(auth.router, prefix="/api")
+app.include_router(admin.router, prefix="/api")
+for module in (
+    whatsapp,
+    contacts,
+    templates,
+    campaigns,
+    reports,
+    preferences,
+):
+    app.include_router(module.router, dependencies=[Depends(require_current_user)])
+
+dist = settings.frontend_dist_path
+if (dist / "assets").exists():
+    app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
+
+
+@app.get("/")
+def home():
+    if not (dist / "index.html").is_file():
+        raise HTTPException(503, "Build the frontend first.")
+    return FileResponse(dist / "index.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.post("/api/internal/whatsapp-event")
+def linked_update(request: Request, workspace: str):
+    import hmac, re
+    from app.services.access import publish
+
+    if not hmac.compare_digest(
+        request.headers.get("authorization", "").encode(),
+        ("Bearer " + settings.bridge_secret).encode(),
+    ) or not re.fullmatch(r"ws_[a-f0-9]{16}", workspace):
+        raise HTTPException(403, "Private bridge only.")
+    publish(workspace, "whatsapp")
+    return {"ok": True}

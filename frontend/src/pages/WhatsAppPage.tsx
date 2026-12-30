@@ -1,216 +1,203 @@
-import React, { useState } from 'react';
+import { useState } from "react";
 import {
-  CheckCircle2,
-  ExternalLink,
-  Laptop,
-  LogOut,
   QrCode,
+  MessagesSquare,
+  Smartphone,
   RefreshCw,
-  ShieldAlert,
-  ShieldCheck,
-} from 'lucide-react';
-import { api, formatDateTime } from '../services/api';
-import { WhatsAppStatus } from '../types';
-import { StatusBadge } from '../components/ui/StatusBadge';
-import { useToast } from '../components/ui/Toast';
-
-interface WhatsAppPageProps {
+  Loader2,
+  CheckCircle2,
+} from "lucide-react";
+import { WhatsAppStatus } from "../types";
+import { api } from "../services/api";
+import { useToast } from "../components/ui/Toast";
+import { ConfirmDialog } from "../components/ui/Modal";
+export function WhatsAppPage({
+  canInbox,
+  status: s,
+  onRefresh,
+}: {
+  canInbox: boolean;
   status: WhatsAppStatus | null;
   onRefresh: () => Promise<void>;
-}
-
-export const WhatsAppPage: React.FC<WhatsAppPageProps> = ({ status, onRefresh }) => {
+}) {
+  const [busy, set] = useState(false);
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const { notify } = useToast();
-  const [busy, setBusy] = useState(false);
-
-  const runAction = async (path: string, body?: unknown, successMsg?: string) => {
-    setBusy(true);
+  const ready = s?.is_connected,
+    authenticated = s?.state === "authenticated",
+    starting = s?.state === "starting" || (busy && !ready),
+    linking = ["starting", "qr", "authenticated"].includes(s?.state || "");
+  async function run(action: string) {
+    set(true);
     try {
-      await api.post(path, body);
+      await api.post("/whatsapp/" + action);
       await onRefresh();
-      if (successMsg) notify(successMsg, 'success');
-    } catch (err: any) {
-      notify(err.message || 'Action failed', 'error');
+    } catch (e: any) {
+      notify(e.message, "error");
     } finally {
-      setBusy(false);
+      set(false);
     }
-  };
-
+  }
   return (
-    <div className="space-y-6 max-w-4xl">
-      {/* Status Banner */}
-      <div className="hk-card p-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-start gap-4">
-            <div
-              className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${
-                status?.is_connected
-                  ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
-                  : 'bg-[#075E54]/10 text-[#075E54] dark:bg-slate-800 dark:text-slate-200'
-              }`}
-            >
-              <QrCode className="w-6 h-6" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2.5 flex-wrap">
-                <h2 className="text-lg font-semibold">WhatsApp Web Connection</h2>
-                <StatusBadge status={status?.status || 'disconnected'} />
-              </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                Last connected: {formatDateTime(status?.last_connected_at)} • Last checked:{' '}
-                {formatDateTime(status?.last_checked_at)}
-              </p>
-              {status?.verification_mode === 'user_confirmed' && status.is_connected && (
-                <p className="text-xs text-emerald-600 dark:text-emerald-400 mt-1">
-                  Connection state confirmed manually by user inside the dedicated local Chrome profile.
-                </p>
-              )}
-              {status?.last_error && (
-                <p className="text-xs text-red-500 mt-1">{status.last_error}</p>
-              )}
-            </div>
-          </div>
+    <>
+      <div className="heading">
+        <div>
+          <h1>WhatsApp connection</h1>
+          <p>Manage the linked device for your account.</p>
         </div>
-
-        {/* Controls */}
-        <div className="flex flex-wrap gap-2.5 mt-6 pt-5 border-t border-slate-100 dark:border-slate-800">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() =>
-              runAction(
-                '/whatsapp/connect',
-                undefined,
-                'Opened WhatsApp Web in dedicated Chrome profile. Scan QR code, then confirm.'
-              )
-            }
-            className="hk-btn-primary"
-          >
-            <QrCode className="w-4 h-4" />
-            Connect WhatsApp
-          </button>
-
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => runAction('/whatsapp/open', undefined, 'Opened WhatsApp Web window.')}
-            className="hk-btn-secondary"
-          >
-            <ExternalLink className="w-4 h-4" />
-            Open WhatsApp Web
-          </button>
-
-          {!status?.is_connected && (
+        <button className="hk-btn-secondary" onClick={onRefresh}>
+          <RefreshCw size={16} />
+          Refresh status
+        </button>
+      </div>
+      <div className="hk-card grid md:grid-cols-2 max-w-4xl mx-auto mt-12 overflow-hidden">
+        <div className="p-8 md:p-12">
+          <div className="symbol mb-6">
+            <Smartphone />
+          </div>
+          <h1>{ready ? s?.name || "Device connected" : "Link your phone"}</h1>
+          {ready ? (
+            <>
+              <p className="my-4">Connected · +{s?.number}</p>
+              {canInbox && (
+                <>
+                  <button
+                    className="hk-btn-primary"
+                    onClick={() => (location.hash = "inbox")}
+                  >
+                    Open inbox
+                  </button>
+                  <button
+                    className="hk-btn-secondary"
+                    onClick={() => {
+                      sessionStorage.setItem("phone-directory", "1");
+                      location.hash = "inbox";
+                    }}
+                  >
+                    Phone contacts
+                  </button>
+                </>
+              )}
+            </>
+          ) : (
+            <>
+              <ol className="steps">
+                {[
+                  "Open WhatsApp on your phone.",
+                  "Go to Linked devices in Settings or the menu.",
+                  "Tap Link a device and scan the QR code.",
+                ].map((v, i) => (
+                  <li key={v}>
+                    <b>{i + 1}</b>
+                    {v}
+                  </li>
+                ))}
+              </ol>
+              {!linking && (
+                <button
+                  disabled={busy}
+                  className="hk-btn-primary"
+                  onClick={() => run("connect")}
+                >
+                  <QrCode size={16} />
+                  Get QR code
+                </button>
+              )}
+            </>
+          )}
+          {(linking || ready || s?.state === "error") && (
             <button
-              type="button"
               disabled={busy}
-              onClick={() =>
-                runAction(
-                  '/whatsapp/confirm-connected',
-                  { notes: 'QR code scanned and chats visible' },
-                  'WhatsApp Web session confirmed.'
-                )
-              }
-              className="inline-flex items-center gap-2 rounded-xl bg-[#25D366] hover:bg-[#1ebe5d] text-slate-950 font-semibold text-sm px-4 py-2 transition disabled:opacity-50"
+              className="hk-btn-secondary m-2"
+              onClick={() => setConfirmDisconnect(true)}
             >
-              <CheckCircle2 className="w-4 h-4" />
-              Confirm Connected
+              {ready ? "Disconnect" : "Reset"}
             </button>
           )}
-
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() =>
-              runAction('/whatsapp/connect', undefined, 'Reconnecting WhatsApp Web in Chrome profile...')
-            }
-            className="hk-btn-secondary"
-          >
-            <RefreshCw className="w-4 h-4" />
-            Reconnect
-          </button>
-
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => runAction('/whatsapp/disconnect', { expired: false }, 'WhatsApp disconnected.')}
-            className="hk-btn-danger"
-          >
-            <LogOut className="w-4 h-4" />
-            Disconnect
-          </button>
         </div>
-      </div>
-
-      {/* Step-by-Step QR Instructions */}
-      <div className="hk-card p-6">
-        <h3 className="text-sm font-semibold mb-4">Standard QR Login Workflow</h3>
-        <ol className="space-y-3 text-sm text-slate-600 dark:text-slate-300">
-          {[
-            'Click "Connect WhatsApp" above. HK Connect launches the official https://web.whatsapp.com site inside an isolated local Google Chrome profile.',
-            'On your phone, open WhatsApp → Settings / Menu → Linked Devices → Link a Device.',
-            'Scan the QR code displayed inside the dedicated Chrome window. Your session stays preserved locally in that Chrome profile.',
-            'Once your WhatsApp chats finish loading, click "Confirm Connected" above so HK Connect unlocks live batch workflows.',
-            'During batch execution, HK Connect prepares each contact message in WhatsApp Web for your explicit review and manual Send confirmation.',
-          ].map((step, i) => (
-            <li key={i} className="flex items-start gap-3">
-              <span className="w-6 h-6 rounded-full bg-[#075E54] text-white text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
-                {i + 1}
+        <div className="wall flex flex-col items-center justify-center p-7 text-center min-h-72">
+          {s?.qr ? (
+            <div className="flex flex-col items-center gap-3">
+              <div className="relative p-2 bg-white rounded-2xl shadow-lg">
+                <img
+                  src={s.qr}
+                  alt="WhatsApp pairing QR code"
+                  className="rounded-xl w-64 h-64"
+                />
+              </div>
+              <span className="inline-flex items-center gap-2 text-xs font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 px-3 py-1 rounded-full">
+                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
+                Ready to scan — waiting for phone
               </span>
-              <span>{step}</span>
-            </li>
-          ))}
-        </ol>
+            </div>
+          ) : authenticated ? (
+            <div className="flex flex-col items-center max-w-xs w-full">
+              <div className="relative bg-white dark:bg-slate-800 shadow-lg text-emerald-600 rounded-2xl p-6 mb-4">
+                <CheckCircle2 size={64} className="animate-pulse" />
+                <Loader2
+                  size={24}
+                  className="animate-spin text-teal-600 absolute -bottom-2 -right-2 bg-white dark:bg-slate-900 rounded-full p-0.5 shadow"
+                />
+              </div>
+              <p className="font-semibold text-slate-900 dark:text-slate-100">
+                QR scanned! Syncing WhatsApp…
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                Loading your chats and verifying your linked device.
+              </p>
+              <div className="w-full h-1.5 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden mt-4">
+                <div className="h-full w-2/3 bg-emerald-500 rounded-full animate-pulse" />
+              </div>
+            </div>
+          ) : starting ? (
+            <div className="flex flex-col items-center max-w-xs w-full">
+              <div className="relative bg-white dark:bg-slate-800 shadow-lg text-teal-700 rounded-2xl p-6 mb-4">
+                <QrCode size={64} className="opacity-40 animate-pulse" />
+                <Loader2
+                  size={32}
+                  className="animate-spin text-teal-600 absolute inset-0 m-auto"
+                />
+              </div>
+              <p className="font-semibold text-slate-900 dark:text-slate-100">
+                Starting WhatsApp Web…
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                Launching browser and generating your QR code.
+              </p>
+              <div className="w-full h-1.5 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden mt-4">
+                <div className="h-full w-1/2 bg-teal-600 rounded-full animate-pulse" />
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="bg-white shadow-lg text-teal-700 rounded-2xl p-6 mb-4">
+                {ready ? <MessagesSquare size={75} /> : <QrCode size={75} />}
+              </div>
+              <p>
+                {ready
+                  ? "Your inbox is ready."
+                  : s?.state === "error"
+                    ? s.error || "Pairing ended. Request a new code."
+                    : "Your QR code will appear here."}
+              </p>
+            </>
+          )}
+        </div>
       </div>
 
-      {/* Environment & Privacy Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="hk-card p-5 space-y-2.5">
-          <div className="flex items-center gap-2 text-sm font-semibold">
-            <Laptop className="w-4 h-4 text-[#128C7E]" />
-            Local Browser Environment
-          </div>
-          <div className="text-xs space-y-1.5 text-slate-600 dark:text-slate-300">
-            <div>
-              <strong>Google Chrome:</strong>{' '}
-              {status?.chrome_detected ? (
-                <span className="text-emerald-600 dark:text-emerald-400">Detected</span>
-              ) : (
-                <span className="text-red-500">Not found</span>
-              )}
-            </div>
-            <div className="break-all">
-              <strong>Profile Directory:</strong>{' '}
-              <code className="text-[11px] bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded">
-                {status?.browser_profile_path || 'storage/browser-profile'}
-              </code>
-            </div>
-            <div>
-              <strong>Integration Mode:</strong> Dedicated Chrome Profile (System Browser)
-            </div>
-            <div>
-              <strong>Active Batch ID:</strong> {status?.active_batch_id ?? 'None'}
-            </div>
-          </div>
-        </div>
-
-        <div className="hk-card p-5 space-y-2.5 border-l-4 border-l-[#075E54]">
-          <div className="flex items-center gap-2 text-sm font-semibold">
-            <ShieldCheck className="w-4 h-4 text-[#075E54] dark:text-[#25D366]" />
-            Security & Compliance Guarantee
-          </div>
-          <ul className="text-xs space-y-1.5 text-slate-600 dark:text-slate-300 list-disc pl-4">
-            <li>No Meta Cloud API, paid messaging API, or third-party relays used.</li>
-            <li>Never asks for WhatsApp passwords, OTPs, or private tokens.</li>
-            <li>Never extracts, exports, or displays browser session cookies.</li>
-            <li>Never implements ban-evasion or fake human automation tricks.</li>
-          </ul>
-          <div className="flex items-center gap-1.5 text-[11px] text-amber-700 dark:text-amber-300 pt-1">
-            <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
-            <span>Do not share or commit the local browser profile directory.</span>
-          </div>
-        </div>
-      </div>
-    </div>
+      <ConfirmDialog
+        open={confirmDisconnect}
+        onClose={() => setConfirmDisconnect(false)}
+        onConfirm={async () => {
+          setConfirmDisconnect(false);
+          await run("disconnect");
+        }}
+        title={ready ? "Disconnect WhatsApp" : "Reset Pairing Session"}
+        description="Clear the linked WhatsApp session for your account?"
+        confirmLabel={ready ? "Disconnect" : "Reset"}
+        danger
+        loading={busy}
+      />
+    </>
   );
-};
+}

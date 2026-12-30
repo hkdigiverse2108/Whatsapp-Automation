@@ -1,233 +1,330 @@
-import React, { useState } from 'react';
+import { cleanQuery, matches } from "../services/search";
+import React, { useState, useEffect } from "react";
 import {
-  Activity,
-  BarChart3,
-  CalendarClock,
-  ChevronLeft,
-  ChevronRight,
-  FileText,
-  FlaskConical,
-  HelpCircle,
   LayoutDashboard,
-  Megaphone,
-  Menu,
-  Moon,
-  QrCode,
-  Settings,
-  Sun,
+  MessageSquareText,
+  MessagesSquare,
   Users,
+  Smartphone,
+  Megaphone,
+  CalendarDays,
+  Files,
+  ChartColumn,
+  Activity,
+  Settings,
+  LifeBuoy,
+  UsersRound,
+  Search,
+  PanelLeft,
+  Moon,
+  Sun,
+  LogOut,
+  ChevronRight,
   X,
-} from 'lucide-react';
-import { PageId, WhatsAppStatus } from '../types';
-
-interface AppLayoutProps {
-  activePage: PageId;
-  onNavigate: (page: PageId) => void;
-  darkMode: boolean;
-  onToggleTheme: () => void;
-  demoMode: boolean;
-  onToggleDemo: () => void;
-  whatsappStatus: WhatsAppStatus | null;
-  appName: string;
-  children: React.ReactNode;
-}
-
-const NAV_ITEMS: { id: PageId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
-  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { id: 'whatsapp', label: 'WhatsApp Connection', icon: QrCode },
-  { id: 'contacts', label: 'Contacts', icon: Users },
-  { id: 'campaigns', label: 'Campaigns', icon: Megaphone },
-  { id: 'batches', label: 'Daily Batches', icon: CalendarClock },
-  { id: 'templates', label: 'Message Templates', icon: FileText },
-  { id: 'logs', label: 'Activity Logs', icon: Activity },
-  { id: 'reports', label: 'Reports', icon: BarChart3 },
-  { id: 'settings', label: 'Settings', icon: Settings },
-  { id: 'help', label: 'Help & Documentation', icon: HelpCircle },
+} from "lucide-react";
+import { Account, PageId, WhatsAppStatus } from "../types";
+import { Modal } from "../components/ui/Modal";
+import { api } from "../services/api";
+const groups: [string, [PageId, string, typeof Users][]][] = [
+  [
+    "Workspace",
+    [
+      ["dashboard", "Dashboard", LayoutDashboard],
+      ["inbox", "Inbox", MessagesSquare],
+      ["contacts", "Contacts", Users],
+      ["whatsapp", "WhatsApp", Smartphone],
+    ],
+  ],
+  [
+    "Marketing",
+    [
+      ["campaigns", "Campaigns", Megaphone],
+      ["batches", "Daily batches", CalendarDays],
+      ["templates", "Templates", Files],
+    ],
+  ],
+  [
+    "Insights",
+    [
+      ["reports", "Reports", ChartColumn],
+      ["logs", "Activity log", Activity],
+    ],
+  ],
+  [
+    "Management",
+    [
+      ["team", "Team", UsersRound],
+      ["settings", "Settings", Settings],
+      ["help", "Help center", LifeBuoy],
+    ],
+  ],
 ];
-
-export const AppLayout: React.FC<AppLayoutProps> = ({
+export function Logo({ name = "HK Connect" }: { name?: string }) {
+  return (
+    <div className="logo">
+      <span>
+        <MessageSquareText size={22} />
+      </span>
+      <b className="truncate">{name}</b>
+    </div>
+  );
+}
+export function Avatar({ name }: { name: string }) {
+  return (
+    <span className={"avatar shade" + ((name.charCodeAt(0) || 0) % 4)}>
+      {name
+        .trim()
+        .split(/\s+/)
+        .slice(0, 2)
+        .map((w) => w[0])
+        .join("")
+        .toUpperCase() || "?"}
+    </span>
+  );
+}
+export function AppLayout({
+  children,
+  user,
+  onLogout,
   activePage,
   onNavigate,
   darkMode,
   onToggleTheme,
-  demoMode,
-  onToggleDemo,
-  whatsappStatus,
+  whatsappStatus: wa,
   appName,
-  children,
-}) => {
-  const [collapsed, setCollapsed] = useState(false);
-  const [mobileOpen, setMobileOpen] = useState(false);
-
-  const pageTitle = NAV_ITEMS.find((n) => n.id === activePage)?.label || 'Dashboard';
-
-  const handleNav = (id: PageId) => {
+}: React.PropsWithChildren<{
+  user: Account;
+  onLogout: () => void;
+  activePage: PageId;
+  onNavigate: (p: PageId) => void;
+  darkMode: boolean;
+  onToggleTheme: () => void;
+  whatsappStatus: WhatsAppStatus | null;
+  appName: string;
+}>) {
+  const [open, setOpen] = useState(false),
+    [small, setSmall] = useState(false),
+    [find, setFind] = useState(false),
+    [q, setQ] = useState(""),
+    [hits, setHits] = useState<any[]>([]);
+  const [notice, message] = useState("");
+  const can = (id: PageId) =>
+    id === "help" ||
+    (id === "team" ? user.role === "super_admin" : user.features.includes(id));
+  const admin = user.role === "super_admin",
+    nav = groups.flatMap((g) => g[1]).filter((x) => can(x[0]));
+  const page = nav.find((x) => x[0] === activePage);
+  const go = (id: PageId) => {
+    setOpen(false);
+    setFind(false);
+    setQ("");
     onNavigate(id);
-    setMobileOpen(false);
   };
-
+  useEffect(() => {
+    if (!page) go(nav[0][0]);
+    document.querySelector("main")?.scrollTo(0, 0);
+  }, [activePage, user.revision]);
+  useEffect(() => {
+    let alive = true;
+    setHits([]);
+    message("");
+    if (!q.trim()) return;
+    message("Searching…");
+    const id = setTimeout(async () => {
+      try {
+        const suffix = "?search=" + encodeURIComponent(q.trim());
+        const [c, t, m] = await Promise.all([
+          can("contacts")
+            ? api.get<any>("/contacts" + suffix + "&page_size=6")
+            : { items: [] },
+          can("templates") ? api.get<any[]>("/templates" + suffix) : [],
+          can("campaigns") ? api.get<any[]>("/campaigns" + suffix) : [],
+        ]);
+        if (alive) {
+          const results = [
+            ...c.items.map((x: any) => [
+              "contacts",
+              x.name || x.phone,
+              x.phone,
+            ]),
+            ...t.slice(0, 5).map((x) => ["templates", x.name, "Template"]),
+            ...m.slice(0, 5).map((x) => ["campaigns", x.name, "Campaign"]),
+          ];
+          setHits(results);
+          message(
+            results.length || nav.some((x) => matches(q, x[1]))
+              ? ""
+              : "No matching results.",
+          );
+        }
+      } catch {
+        if (alive) message("Search failed. Try again.");
+      }
+    }, 220);
+    return () => {
+      alive = false;
+      clearTimeout(id);
+    };
+  }, [q, user.revision]);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "k") {
+        e.preventDefault();
+        setFind(true);
+      }
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
+  const connected = wa?.is_connected;
   return (
-    <div className="min-h-screen flex bg-[#F5F7FA] dark:bg-[#0B1220] text-slate-900 dark:text-slate-100">
-      {/* Mobile backdrop */}
-      {mobileOpen && (
-        <div
-          className="fixed inset-0 z-30 bg-slate-950/50 lg:hidden"
-          onClick={() => setMobileOpen(false)}
+    <div
+      className={"shell " + (open ? "opened " : "") + (small ? "compact" : "")}
+    >
+      {open && (
+        <button
+          className="scrim"
+          aria-label="Close navigation"
+          onClick={() => setOpen(false)}
         />
       )}
-
-      {/* Sidebar */}
-      <aside
-        className={`fixed lg:sticky top-0 left-0 z-40 h-screen flex flex-col bg-[#075E54] dark:bg-[#0D1628] border-r border-[#064d45] dark:border-slate-800 text-white transition-all duration-200 ${
-          collapsed ? 'lg:w-[76px]' : 'lg:w-64'
-        } ${mobileOpen ? 'translate-x-0 w-64' : '-translate-x-full lg:translate-x-0'}`}
-      >
-        {/* Brand */}
-        <div className="h-16 flex items-center justify-between px-4 border-b border-white/10">
-          <button
-            type="button"
-            onClick={() => handleNav('dashboard')}
-            className="flex items-center gap-3 min-w-0"
-          >
-            <div className="w-9 h-9 rounded-xl bg-[#25D366] text-[#075E54] flex items-center justify-center font-bold text-sm shrink-0 shadow-sm">
-              HK
-            </div>
-            {!collapsed && (
-              <div className="text-left min-w-0">
-                <div className="font-bold text-sm tracking-tight truncate">{appName || 'HK Connect'}</div>
-                <div className="text-[11px] text-white/70 truncate">Campaign Manager</div>
-              </div>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => setMobileOpen(false)}
-            className="lg:hidden p-1.5 rounded-lg hover:bg-white/10"
-            aria-label="Close sidebar"
-          >
-            <X className="w-4 h-4" />
+      <aside>
+        <div className="brand">
+          <Logo name={appName} />
+          <button className="mobile" onClick={() => setOpen(false)}>
+            <X size={17} />
           </button>
         </div>
-
-        {/* Navigation links */}
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const isActive = activePage === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleNav(item.id)}
-                title={collapsed ? item.label : undefined}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition ${
-                  isActive
-                    ? 'bg-white text-[#075E54] dark:bg-[#128C7E] dark:text-white shadow-sm'
-                    : 'text-white/80 hover:bg-white/10 hover:text-white'
-                }`}
-              >
-                <Icon className="w-[18px] h-[18px] shrink-0" />
-                {!collapsed && <span className="truncate">{item.label}</span>}
-              </button>
-            );
-          })}
+        <nav>
+          {groups.map(([label, items]) => (
+            <section key={label}>
+              <h4>{label}</h4>
+              {items
+                .filter(([id]) => can(id))
+                .map(([id, title, Icon]) => (
+                  <button
+                    key={id}
+                    title={title}
+                    aria-current={id === activePage ? "page" : undefined}
+                    onClick={() => go(id)}
+                  >
+                    <Icon size={18} />
+                    <span>{title}</span>
+                    {id === "whatsapp" && (
+                      <i
+                        className={"dot ml-auto " + (connected ? "online" : "")}
+                      />
+                    )}
+                  </button>
+                ))}
+            </section>
+          ))}
         </nav>
-
-        {/* Collapse toggle */}
-        <div className="hidden lg:flex items-center justify-between px-3 py-3 border-t border-white/10">
-          {!collapsed && <span className="text-[11px] text-white/60 px-2">Local • v1.0</span>}
-          <button
-            type="button"
-            onClick={() => setCollapsed((c) => !c)}
-            className="p-1.5 rounded-lg text-white/75 hover:bg-white/10 hover:text-white ml-auto"
-            aria-label="Toggle sidebar width"
-          >
-            {collapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+        <div className="navFoot">
+          <button onClick={onToggleTheme} title="Switch theme">
+            {darkMode ? <Sun size={17} /> : <Moon size={17} />}
+            <span>{darkMode ? "Light mode" : "Dark mode"}</span>
           </button>
         </div>
       </aside>
-
-      {/* Main Content */}
-      <div className="flex-1 flex flex-col min-w-0">
-        {/* Demo mode persistent banner */}
-        {demoMode && (
-          <div className="bg-amber-500 text-slate-950 px-4 py-1.5 text-xs font-semibold flex items-center justify-center gap-2">
-            <FlaskConical className="w-3.5 h-3.5" />
-            <span>
-              DEMO MODE ACTIVE — Showing isolated synthetic data (1,000 contacts, 15 batches). No messages are ever sent to WhatsApp.
-            </span>
-          </div>
-        )}
-
-        {/* Top Bar */}
-        <header className="sticky top-0 z-20 h-16 bg-white/90 dark:bg-[#0D1628]/90 backdrop-blur border-b border-slate-200 dark:border-slate-800 px-4 lg:px-8 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
+      <div className="workspace">
+        <header>
+          <button
+            className="icon"
+            aria-label="Toggle navigation"
+            onClick={() =>
+              matchMedia("(max-width:900px)").matches
+                ? setOpen(!open)
+                : setSmall(!small)
+            }
+          >
+            <PanelLeft size={19} />
+          </button>
+          <button className="searchTop" onClick={() => setFind(true)}>
+            <Search size={16} />
+            <span>Search workspace…</span>
+            <kbd>Ctrl K</kbd>
+          </button>
+          {can("whatsapp") && (
             <button
-              type="button"
-              onClick={() => setMobileOpen(true)}
-              className="lg:hidden p-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
-              aria-label="Open menu"
+              className={"connection " + (connected ? "yes" : "")}
+              onClick={() => go("whatsapp")}
             >
-              <Menu className="w-4 h-4" />
+              <i className={"dot " + (connected ? "online" : "")} />
+              {connected ? "Connected" : "Link WhatsApp"}
             </button>
-            <h1 className="text-lg font-semibold tracking-tight truncate">{pageTitle}</h1>
-          </div>
-
-          <div className="flex items-center gap-2.5 shrink-0">
-            {/* WhatsApp status pill */}
-            <button
-              type="button"
-              onClick={() => handleNav('whatsapp')}
-              className="hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-            >
-              <span
-                className={`w-2 h-2 rounded-full ${
-                  whatsappStatus?.is_connected
-                    ? 'bg-[#25D366]'
-                    : whatsappStatus?.status === 'awaiting_qr_or_confirmation'
-                    ? 'bg-amber-500'
-                    : 'bg-slate-400'
-                }`}
-              />
-              <span>
-                {whatsappStatus?.is_connected
-                  ? 'WhatsApp Connected'
-                  : whatsappStatus?.status === 'awaiting_qr_or_confirmation'
-                  ? 'Awaiting QR'
-                  : 'WhatsApp Disconnected'}
-              </span>
-            </button>
-
-            {/* Demo mode toggle */}
-            <button
-              type="button"
-              onClick={onToggleDemo}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border transition ${
-                demoMode
-                  ? 'bg-amber-500/15 border-amber-500/40 text-amber-700 dark:text-amber-300'
-                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-              title="Toggle isolated Demo Mode with 1,000 synthetic contacts"
-            >
-              <FlaskConical className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">{demoMode ? 'Exit Demo' : 'Demo Mode'}</span>
-            </button>
-
-            {/* Theme toggle */}
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-              aria-label="Toggle dark mode"
-            >
-              {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-            </button>
-          </div>
+          )}
+          <button
+            disabled={!can("settings")}
+            className="account"
+            title="Account settings"
+            onClick={() => go("settings")}
+          >
+            <div>
+              <strong>{user.full_name}</strong>
+              <small>
+                {admin ? "Super admin" : "Sub-admin · " + user.name}
+              </small>
+            </div>
+            {user.profile ? (
+              <img className="avatar" alt="" src={user.profile} />
+            ) : (
+              <Avatar name={user.full_name} />
+            )}
+          </button>
+          <button className="icon" title="Sign out" onClick={onLogout}>
+            <LogOut size={18} />
+          </button>
         </header>
-
-        {/* Page container */}
-        <main className="flex-1 p-4 lg:p-8 max-w-[1440px] w-full mx-auto">{children}</main>
+        <main className={activePage === "inbox" ? "inboxMain" : ""}>
+          {children}
+        </main>
       </div>
+      <Modal
+        title="Search workspace"
+        open={find}
+        onClose={() => {
+          setFind(false);
+          setQ("");
+        }}
+      >
+        <input
+          autoFocus
+          className="hk-input mb-3"
+          placeholder="Search contacts, templates, campaigns or pages"
+          value={q}
+          maxLength={100}
+          onChange={(e) => setQ(cleanQuery(e.target.value))}
+        />
+        {nav
+          .filter((x) => matches(q, x[1]))
+          .map(([id, t, I]) => (
+            <button className="result" key={id} onClick={() => go(id)}>
+              <I size={16} />
+              {t}
+              <ChevronRight size={16} className="ml-auto" />
+            </button>
+          ))}
+        <p className="text-xs muted">{notice}</p>
+        {hits.map(([id, t, d], i) => (
+          <button
+            className="result"
+            key={i}
+            onClick={() => {
+              sessionStorage.setItem(
+                "find-" + id,
+                cleanQuery(id === "contacts" ? d : t),
+              );
+              go(id);
+              window.dispatchEvent(new Event("find-" + id));
+            }}
+          >
+            {t}
+            <small className="ml-auto">{d}</small>
+          </button>
+        ))}
+      </Modal>
     </div>
   );
-};
+}

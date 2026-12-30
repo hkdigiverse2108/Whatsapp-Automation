@@ -1,61 +1,80 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { AppLayout } from './layouts/AppLayout';
-import { ToastProvider, useToast } from './components/ui/Toast';
-import { api } from './services/api';
-import { AppSettings, PageId, WhatsAppStatus } from './types';
-import { DashboardPage } from './pages/DashboardPage';
-import { WhatsAppPage } from './pages/WhatsAppPage';
-import { ContactsPage } from './pages/ContactsPage';
-import { CampaignsPage } from './pages/CampaignsPage';
-import { BatchesPage } from './pages/BatchesPage';
-import { TemplatesPage } from './pages/TemplatesPage';
-import { LogsPage } from './pages/LogsPage';
-import { ReportsPage } from './pages/ReportsPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { HelpPage } from './pages/HelpPage';
-import { AuthPage } from './pages/AuthPage';
-import { AdminDashboardPage } from './pages/AdminDashboardPage';
+import React, { useCallback, useEffect, useState } from "react";
+import { AppLayout } from "./layouts/AppLayout";
+import { ToastProvider, useToast } from "./components/ui/Toast";
+import { api, setWorkspace } from "./services/api";
+import { AppSettings, PageId, WhatsAppStatus } from "./types";
+const DashboardPage = React.lazy(() =>
+  import("./pages/DashboardPage").then((m) => ({ default: m.DashboardPage })),
+);
+import { WhatsAppPage } from "./pages/WhatsAppPage";
+import { ContactsPage } from "./pages/ContactsPage";
+import { CampaignsPage } from "./pages/CampaignsPage";
+import { BatchesPage } from "./pages/BatchesPage";
+import { TemplatesPage } from "./pages/TemplatesPage";
+import { LogsPage } from "./pages/LogsPage";
+import { ReportsPage } from "./pages/ReportsPage";
+import { SettingsPage } from "./pages/SettingsPage";
+import { HelpPage } from "./pages/HelpPage";
+import { AuthPage } from "./pages/AuthPage";
+import { TeamPage } from "./pages/TeamPage";
+import { InboxPage } from "./pages/InboxPage";
+import { Account } from "./types";
 
 const AppInner: React.FC = () => {
   const { notify } = useToast();
-  const [authUser, setAuthUser] = useState<any | null>(null);
+  const [authUser, setAuthUser] = useState<Account | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
-  const [page, setPage] = useState<PageId>('dashboard');
-  const [batchNavOpts, setBatchNavOpts] = useState<{ campaignId?: number; batchId?: number }>({});
+  const [page, setPage] = useState<PageId>(
+    (location.hash.slice(1) || "dashboard") as PageId,
+  );
+  const [batchNavOpts, setBatchNavOpts] = useState<{
+    campaignId?: number;
+    batchId?: number;
+  }>({});
   const [darkMode, setDarkMode] = useState(false);
-  const [demoMode, setDemoMode] = useState(false);
-  const [appName, setAppName] = useState('HK Connect');
+  const [appName, setAppName] = useState("HK Connect");
   const [waStatus, setWaStatus] = useState<WhatsAppStatus | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
 
+  const [expiry, deadline] = useState(0);
   const loadBootstrap = useCallback(async () => {
     try {
-      const meRes = await api.get<{ user: any }>('/auth/me');
+      const meRes = await api.get<{ user: Account; remaining_ms: number }>(
+        "/auth/me",
+      );
+      const expiresAt = Date.now() + meRes.remaining_ms;
+      setWorkspace(meRes.user.workspace_uuid);
+
+      const [s, wa] = await Promise.all([
+        api.get<AppSettings>("/settings"),
+        meRes.user.features.some((f: string) =>
+          ["inbox", "whatsapp"].includes(f),
+        )
+          ? api.get<WhatsAppStatus>("/whatsapp/status")
+          : Promise.resolve(null),
+      ]);
+      setAppName(s.app_name || "HK Connect");
+      const isDark = s.theme === "dark";
+      setDarkMode(isDark);
+      document.documentElement.classList.toggle("dark", isDark);
+      setWaStatus(wa);
+      deadline(expiresAt);
       setAuthUser(meRes.user);
-    } catch {
+    } catch (e: any) {
       setAuthUser(null);
+      if (e.status !== 401)
+        notify(
+          "Unable to open the workspace. Check the server and sign in again.",
+          "error",
+        );
     } finally {
       setAuthChecked(true);
-    }
-    try {
-      const [s, wa] = await Promise.all([
-        api.get<AppSettings>('/settings'),
-        api.get<WhatsAppStatus>('/whatsapp/status'),
-      ]);
-      setDemoMode(Boolean(s.demo_mode));
-      setAppName(s.app_name || 'HK Connect');
-      const isDark = s.theme === 'dark';
-      setDarkMode(isDark);
-      document.documentElement.classList.toggle('dark', isDark);
-      setWaStatus(wa);
-    } catch {
-      // Backend still starting up
     }
   }, []);
 
   const refreshWa = useCallback(async () => {
     try {
-      const wa = await api.get<WhatsAppStatus>('/whatsapp/status');
+      const wa = await api.get<WhatsAppStatus>("/whatsapp/status");
       setWaStatus(wa);
     } catch {
       // ignore
@@ -66,105 +85,259 @@ const AppInner: React.FC = () => {
     loadBootstrap();
   }, [loadBootstrap]);
 
-  // Real-time Server-Sent Events subscription
   useEffect(() => {
-    let es: EventSource | null = null;
-    try {
-      es = new EventSource('/api/events');
-      const bump = () => setRefreshTick((t) => t + 1);
-      es.addEventListener('batch_updated', bump);
-      es.addEventListener('activity', bump);
-      es.addEventListener('whatsapp_status', () => {
-        refreshWa();
-        bump();
-      });
-    } catch {
-      // ignore
-    }
-    return () => {
-      es?.close();
+    const expired = () => {
+      setWorkspace("");
+      for (const k of [
+        "phone-directory",
+        "open-chat",
+        "find-campaigns",
+        "find-contacts",
+        "find-templates",
+      ])
+        sessionStorage.removeItem(k);
+      deadline(0);
+      setDarkMode(false);
+      setBatchNavOpts({});
+      document.documentElement.classList.remove("dark");
+      setAuthUser(null);
+      setWaStatus(null);
+      setPage("dashboard");
+      history.replaceState(null, "", location.pathname);
     };
-  }, [refreshWa]);
+    const route = () =>
+      setPage((location.hash.slice(1) || "dashboard") as PageId);
+    window.addEventListener("expired", expired);
+    window.addEventListener("hashchange", route);
+    return () => {
+      window.removeEventListener("expired", expired);
+      window.removeEventListener("hashchange", route);
+    };
+  }, []);
+  useEffect(() => {
+    if (!authUser) return;
+    const expire = () => window.dispatchEvent(new Event("expired"));
+    const checkTime = () => {
+      if (Date.now() >= expiry) expire();
+    };
+    const timeout = window.setTimeout(expire, Math.max(0, expiry - Date.now()));
+    window.addEventListener("pageshow", checkTime);
+    let alive = true,
+      loading = false;
+    const poll = async () => {
+      if (Date.now() >= expiry) {
+        expire();
+        return;
+      }
+      if (document.hidden || loading) return;
+      loading = true;
+      try {
+        const r = await api.get<{ revision: number; id: number }>(
+          "/auth/access",
+        );
+        if (alive && r.id !== authUser.id)
+          window.dispatchEvent(new Event("expired"));
+        else if (alive && r.revision !== authUser.revision)
+          await loadBootstrap();
+      } catch (e: any) {
+        if (alive && e.status === 401)
+          window.dispatchEvent(new Event("expired"));
+      } finally {
+        loading = false;
+      }
+    };
+    const events = new EventSource("/api/auth/events");
+    let pending = new Set<string>();
+    let next: number | undefined;
+    function queue(kind: string) {
+      if (!alive || document.hidden) return;
+      pending.add(kind);
+      if (next !== undefined) return;
+      next = window.setTimeout(() => {
+        next = undefined;
+        if (pending.has("preferences")) {
+          api
+            .get<AppSettings>("/settings")
+            .then((s) => {
+              if (!alive) return;
+              setAppName(s.app_name);
+              setDarkMode(s.theme === "dark");
+              document.documentElement.classList.toggle(
+                "dark",
+                s.theme === "dark",
+              );
+            })
+            .catch(() => {});
+        }
+        if (pending.has("data")) setRefreshTick((t) => t + 1);
+        if (
+          pending.has("whatsapp") &&
+          authUser?.features.some((f) => ["inbox", "whatsapp"].includes(f))
+        )
+          void refreshWa();
+        for (const name of pending)
+          window.dispatchEvent(new Event("hk-" + name));
+        pending.clear();
+      }, 240);
+    }
+    const resume = () => {
+      void poll();
+      queue("data");
+      queue("team");
+      queue("preferences");
+      queue("whatsapp");
+    };
+    events.onmessage = (e) => {
+      if (e.data === "expired") expire();
+      else if (e.data === "access") void poll();
+      else queue(e.data);
+    };
+    let reconnect = false;
+    events.onerror = () => {
+      reconnect = true;
+      void poll();
+    };
+    events.onopen = () => {
+      if (reconnect) resume();
+      reconnect = false;
+    };
+    const fallback = setInterval(() => {
+      queue("data");
+      queue("team");
+    }, 30000);
+
+    const timer = setInterval(poll, 15000);
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      alive = false;
+      events.close();
+      clearTimeout(timeout);
+      clearTimeout(next);
+      clearInterval(fallback);
+      window.removeEventListener("pageshow", checkTime);
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", resume);
+    };
+  }, [authUser, loadBootstrap, expiry, refreshWa]);
+  const waLinking = ["starting", "qr", "authenticated"].includes(
+    waStatus?.state || "",
+  );
+  useEffect(() => {
+    if (!authUser) return;
+    if (!authUser.features.some((f) => ["inbox", "whatsapp"].includes(f)))
+      return;
+    const intervalMs = page === "whatsapp" ? (waLinking ? 800 : 3000) : 20000;
+    const id = setInterval(() => {
+      if (!document.hidden) refreshWa();
+    }, intervalMs);
+    return () => clearInterval(id);
+  }, [authUser, page, waLinking, refreshWa]);
 
   const handleToggleTheme = async () => {
     const next = !darkMode;
     setDarkMode(next);
-    document.documentElement.classList.toggle('dark', next);
+    document.documentElement.classList.toggle("dark", next);
     try {
-      await api.put('/settings', { values: { theme: next ? 'dark' : 'light' } });
+      await api.put("/theme", { theme: next ? "dark" : "light" });
     } catch {
-      // ignore
+      setDarkMode(!next);
+      document.documentElement.classList.toggle("dark", !next);
+      notify("Theme could not be saved.", "error");
     }
   };
 
-  const handleEnableDemo = async () => {
-    try {
-      const res = await api.post<any>('/demo/enable');
-      setDemoMode(true);
-      setRefreshTick((t) => t + 1);
-      notify(
-        res.already_seeded
-          ? 'Switched to Demo Mode (1,000 synthetic contacts).'
-          : 'Demo Mode seeded: 1,000 opted-in contacts → 15 daily batches!',
-        'success'
-      );
-    } catch (err: any) {
-      notify(err.message || 'Could not enable Demo Mode', 'error');
+  const handleNavigate = (
+    target: PageId,
+    opts?: { campaignId?: number; batchId?: number },
+  ) => {
+    if (
+      authUser &&
+      target !== "help" &&
+      target !== "team" &&
+      !authUser.features.includes(target)
+    ) {
+      notify("This feature is disabled by your super admin.", "warning");
+      return;
     }
-  };
-
-  const handleToggleDemo = async () => {
-    if (demoMode) {
-      await api.post('/demo/disable');
-      setDemoMode(false);
-      setRefreshTick((t) => t + 1);
-      notify('Returned to Live Workspace.', 'info');
-    } else {
-      await handleEnableDemo();
-    }
-  };
-
-  const handleNavigate = (target: PageId, opts?: { campaignId?: number; batchId?: number }) => {
     if (opts) setBatchNavOpts(opts);
-    else if (target !== 'batches') setBatchNavOpts({});
+    else setBatchNavOpts({});
+    location.hash = target;
     setPage(target);
   };
 
+  if (!authChecked) return <div className="p-10">Opening workspace…</div>;
+  if (!authUser) return <AuthPage onLogin={loadBootstrap} />;
   return (
     <AppLayout
+      user={authUser}
+      onLogout={async () => {
+        try {
+          await api.post("/auth/logout");
+          window.dispatchEvent(new Event("expired"));
+        } catch {
+          notify("Could not sign out. Try again.", "error");
+        }
+      }}
       activePage={page}
       onNavigate={(p) => handleNavigate(p)}
       darkMode={darkMode}
       onToggleTheme={handleToggleTheme}
-      demoMode={demoMode}
-      onToggleDemo={handleToggleDemo}
       whatsappStatus={waStatus}
       appName={appName}
     >
-      {page === 'dashboard' && (
-        <DashboardPage
-          demoMode={demoMode}
-          onNavigate={handleNavigate}
-          onEnableDemo={handleEnableDemo}
-          refreshTick={refreshTick}
-        />
-      )}
-      {page === 'whatsapp' && <WhatsAppPage status={waStatus} onRefresh={refreshWa} />}
-      {page === 'contacts' && <ContactsPage demoMode={demoMode} />}
-      {page === 'campaigns' && <CampaignsPage demoMode={demoMode} onNavigate={handleNavigate} />}
-      {page === 'batches' && (
-        <BatchesPage
-          demoMode={demoMode}
-          initialCampaignId={batchNavOpts.campaignId}
-          initialBatchId={batchNavOpts.batchId}
-          refreshTick={refreshTick}
-        />
-      )}
-      {page === 'templates' && <TemplatesPage demoMode={demoMode} />}
-      {page === 'logs' && <LogsPage demoMode={demoMode} refreshTick={refreshTick} />}
-      {page === 'reports' && <ReportsPage demoMode={demoMode} />}
-      {page === 'settings' && <SettingsPage onSettingsChanged={loadBootstrap} />}
-      {page === 'help' && <HelpPage />}
+      <React.Suspense fallback={<div className="muted">Loading…</div>}>
+        {page === "help" ||
+        (page === "team"
+          ? authUser.role === "super_admin"
+          : authUser.features.includes(page)) ? (
+          <React.Fragment key={authUser.id + "-" + authUser.revision}>
+            {page === "team" && authUser.role === "super_admin" && <TeamPage />}
+            {page === "inbox" && (
+              <InboxPage user={authUser} status={waStatus} />
+            )}
+            {page === "dashboard" && (
+              <DashboardPage
+                features={authUser.features}
+                connected={Boolean(waStatus?.is_connected)}
+
+                onNavigate={handleNavigate}
+                refreshTick={refreshTick}
+              />
+            )}
+            {page === "whatsapp" && (
+              <WhatsAppPage
+                canInbox={authUser.features.includes("inbox")}
+                status={waStatus}
+                onRefresh={refreshWa}
+              />
+            )}
+            {page === "contacts" && <ContactsPage />}
+            {page === "campaigns" && (
+              <CampaignsPage
+                features={authUser.features}
+
+                onNavigate={handleNavigate}
+              />
+            )}
+            {page === "batches" && (
+              <BatchesPage
+                initialCampaignId={batchNavOpts.campaignId}
+                initialBatchId={batchNavOpts.batchId}
+                refreshTick={refreshTick}
+              />
+            )}
+            {page === "templates" && <TemplatesPage />}
+            {page === "logs" && <LogsPage refreshTick={refreshTick} />}
+            {page === "reports" && <ReportsPage />}
+            {page === "settings" && (
+              <SettingsPage onSettingsChanged={loadBootstrap} />
+            )}
+            {page === "help" && <HelpPage />}
+          </React.Fragment>
+        ) : (
+          <p>Choose an available feature.</p>
+        )}
+      </React.Suspense>
     </AppLayout>
   );
 };

@@ -1,7 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Activity, RefreshCw } from 'lucide-react';
-import { api, formatDateTime } from '../services/api';
-import { EmptyState } from '../components/ui/EmptyState';
+import { cleanQuery, matches } from "../services/search";
+import React, { useCallback, useEffect, useState } from "react";
+import { Activity, RefreshCw } from "lucide-react";
+import { api, formatDateTime } from "../services/api";
+import { EmptyState } from "../components/ui/EmptyState";
+import { Select } from "../components/ui/Select";
 
 interface LogItem {
   id: number;
@@ -13,43 +15,80 @@ interface LogItem {
   created_at: string;
 }
 
-export const LogsPage: React.FC<{ demoMode: boolean; refreshTick: number }> = ({ demoMode, refreshTick }) => {
+export const LogsPage: React.FC<{ refreshTick: number }> = ({
+  refreshTick,
+}) => {
+  const [q, query] = useState("");
+  const seq = React.useRef(0);
   const [logs, setLogs] = useState<LogItem[]>([]);
-  const [category, setCategory] = useState('all');
-  const [severity, setSeverity] = useState('all');
+  const [category, setCategory] = useState("all");
+  const [severity, setSeverity] = useState("all");
 
   const load = useCallback(async () => {
-    const qs = new URLSearchParams({ demo: String(demoMode), category, severity, limit: '200' });
+    const n = ++seq.current;
+    const qs = new URLSearchParams({
+      search: q,
+
+      category,
+      severity,
+      limit: "200",
+    });
     const res = await api.get<LogItem[]>(`/activity-logs?${qs}`);
-    setLogs(res);
-  }, [demoMode, category, severity]);
+    if (n === seq.current) setLogs(res);
+  }, [category, severity, q]);
 
   useEffect(() => {
-    load().catch(() => {});
+    const t = setTimeout(() => load().catch(() => setLogs([])), 180);
+    return () => {
+      clearTimeout(t);
+      seq.current++;
+    };
   }, [load, refreshTick]);
 
   return (
     <div className="space-y-6">
+      <div className="heading">
+        <div>
+          <h1>Activity log</h1>
+          <input
+            className="hk-input my-3"
+            placeholder="Search activity…"
+            value={q}
+            onChange={(e) => query(cleanQuery(e.target.value))}
+          />
+          <p>Review workspace changes, imports and message outcomes.</p>
+        </div>
+      </div>
       <div className="hk-card p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-2">
-          <select className="hk-input w-auto min-w-[160px]" value={category} onChange={(e) => setCategory(e.target.value)}>
-            <option value="all">All Categories</option>
-            <option value="import">Imports</option>
-            <option value="campaign">Campaigns</option>
-            <option value="batch">Batches</option>
-            <option value="message">Messages</option>
-            <option value="consent">Consent / Opt-out</option>
-            <option value="whatsapp">WhatsApp Session</option>
-            <option value="system">System / Backups</option>
-            <option value="settings">Settings</option>
-          </select>
-          <select className="hk-input w-auto min-w-[140px]" value={severity} onChange={(e) => setSeverity(e.target.value)}>
-            <option value="all">All Severities</option>
-            <option value="info">Info</option>
-            <option value="success">Success</option>
-            <option value="warning">Warning</option>
-            <option value="error">Error</option>
-          </select>
+          <Select
+            className="w-auto min-w-[160px]"
+            value={category}
+            onChange={setCategory}
+            options={[
+              { value: "all", label: "All Categories" },
+              { value: "import", label: "Imports" },
+              { value: "campaign", label: "Campaigns" },
+              { value: "batch", label: "Batches" },
+              { value: "message", label: "Messages" },
+              { value: "consent", label: "Consent / Opt-out" },
+              { value: "whatsapp", label: "WhatsApp Session" },
+              { value: "system", label: "System / Backups" },
+              { value: "settings", label: "Settings" },
+            ]}
+          />
+          <Select
+            className="w-auto min-w-[140px]"
+            value={severity}
+            onChange={setSeverity}
+            options={[
+              { value: "all", label: "All Severities" },
+              { value: "info", label: "Info" },
+              { value: "success", label: "Success" },
+              { value: "warning", label: "Warning" },
+              { value: "error", label: "Error" },
+            ]}
+          />
         </div>
         <button type="button" onClick={load} className="hk-btn-secondary">
           <RefreshCw className="w-4 h-4" />
@@ -87,13 +126,13 @@ export const LogsPage: React.FC<{ demoMode: boolean; refreshTick: number }> = ({
                     <td className="px-4 py-3">
                       <span
                         className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-medium ${
-                          l.severity === 'success'
-                            ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
-                            : l.severity === 'warning'
-                            ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
-                            : l.severity === 'error'
-                            ? 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300'
-                            : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                          l.severity === "success"
+                            ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+                            : l.severity === "warning"
+                              ? "bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300"
+                              : l.severity === "error"
+                                ? "bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300"
+                                : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
                         }`}
                       >
                         {l.severity}

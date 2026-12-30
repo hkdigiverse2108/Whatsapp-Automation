@@ -1,289 +1,530 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Copy, FileText, Pencil, Plus, Search, Trash2 } from 'lucide-react';
-import { api } from '../services/api';
-import { MessageTemplate } from '../types';
-import { ConfirmDialog, Modal } from '../components/ui/Modal';
-import { EmptyState } from '../components/ui/EmptyState';
-import { useToast } from '../components/ui/Toast';
-
-const CATEGORIES = [
-  'Welcome',
-  'Customer Follow-up',
-  'Appointment Reminder',
-  'Service Update',
-  'Order Update',
-  'Promotional',
-  'Custom',
-];
-const VARIABLES = ['{{name}}', '{{phone}}', '{{company}}', '{{city}}'];
-
-export const TemplatesPage: React.FC<{ demoMode: boolean }> = ({ demoMode }) => {
-  const { notify } = useToast();
-  const [templates, setTemplates] = useState<MessageTemplate[]>([]);
-  const [search, setSearch] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState('all');
-  const [modalOpen, setModalOpen] = useState(false);
-  const [editing, setEditing] = useState<MessageTemplate | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<MessageTemplate | null>(null);
-
-  const [form, setForm] = useState({
-    name: '',
-    category: 'Customer Follow-up',
-    body: '',
-    include_opt_out: false,
-    opt_out_text: 'Reply STOP to opt out of future messages.',
-  });
-
-  const load = useCallback(async () => {
-    try {
-      const qs = new URLSearchParams({ demo: String(demoMode), category: categoryFilter, search });
-      const res = await api.get<MessageTemplate[]>(`/templates?${qs}`);
-      setTemplates(res);
-    } catch (err: any) {
-      notify(err.message || 'Failed to load templates', 'error');
-    }
-  }, [demoMode, categoryFilter, search, notify]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
-
-  const openNew = () => {
-    setEditing(null);
-    setForm({
-      name: '',
-      category: 'Customer Follow-up',
-      body: 'Hello {{name}}, ',
-      include_opt_out: true,
-      opt_out_text: 'Reply STOP to opt out of future messages.',
-    });
-    setModalOpen(true);
-  };
-
-  const openEdit = (t: MessageTemplate) => {
-    setEditing(t);
-    setForm({
-      name: t.name,
-      category: t.category,
-      body: t.body,
-      include_opt_out: t.include_opt_out,
-      opt_out_text: t.opt_out_text,
-    });
-    setModalOpen(true);
-  };
-
-  const save = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      if (editing) {
-        await api.put(`/templates/${editing.id}`, form);
-        notify('Template updated. Existing campaigns keep their locked snapshot.', 'success');
-      } else {
-        await api.post(`/templates?demo=${demoMode}`, form);
-        notify('Template created.', 'success');
-      }
-      setModalOpen(false);
-      load();
-    } catch (err: any) {
-      notify(err.message || 'Failed to save template', 'error');
-    }
-  };
-
-  const previewText = form.body
-    .replace(/\{\{name\}\}/gi, 'Aarav Sharma')
-    .replace(/\{\{phone\}\}/gi, '+919876543210')
-    .replace(/\{\{company\}\}/gi, 'Demo Retail Pvt Ltd')
-    .replace(/\{\{city\}\}/gi, 'Mumbai')
-    .concat(form.include_opt_out && form.opt_out_text ? `\n\n${form.opt_out_text}` : '');
-
+import { useLive } from "../services/live";
+import { cleanQuery } from "../services/search";
+import { useEffect, useState } from "react";
+import { Select } from "../components/ui/Select";
+import {
+  CheckCircle2,
+  LayoutGrid,
+  List,
+  Plus,
+  Search,
+  Download,
+  Copy,
+  Pencil,
+  Trash2,
+  ExternalLink,
+  Tags,
+  Filter,
+} from "lucide-react";
+import { MessageTemplate as Template } from "../types";
+import { api } from "../services/api";
+import { ConfirmDialog, Modal } from "../components/ui/Modal";
+import { useToast } from "../components/ui/Toast";
+const blank = {
+  id: 0,
+  name: "",
+  category: "Utility",
+  language: "EN",
+  header: "",
+  body: "",
+  footer: "",
+  status: "Ready",
+  link: "",
+  link_label: "",
+  include_opt_out: false,
+  opt_out_text: "Reply STOP to opt out of future messages.",
+};
+type Draft = typeof blank;
+const categories = ["Marketing", "Utility", "Authentication", "Custom"],
+  statuses = ["Ready", "Draft", "Archived"];
+const colors: Record<string, string> = {
+  Marketing: "blue",
+  Utility: "purple",
+  Authentication: "amber",
+  Ready: "green",
+  Draft: "amber",
+  Archived: "red",
+};
+const variables = ["name", "phone", "company", "city"];
+function Preview({ item: t }: { item: Draft }) {
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-2 flex-1">
-          <div className="relative min-w-[220px]">
-            <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
+    <div className="preview wall">
+      <div className="bubble">
+        {t.header && <b>{t.header}</b>}
+        <p>{t.body || "Your message will appear here."}</p>
+        {t.footer && <small>{t.footer}</small>}
+        {t.include_opt_out && <small>{t.opt_out_text}</small>}
+      </div>
+      {t.link && (
+        <a
+          className="linkBtn"
+          href={t.link.startsWith("https://") ? t.link : undefined}
+          target="_blank"
+          rel="noreferrer"
+        >
+          <ExternalLink size={13} />
+          {t.link_label || "Open link"}
+        </a>
+      )}
+    </div>
+  );
+}
+export function TemplatesPage() {
+  const [rows, set] = useState<Template[]>([]),
+    [edit, show] = useState<Draft | null>(null),
+    [list, view] = useState(false),
+    [q, query] = useState(""),
+    [cat, category] = useState(""),
+    [state, status] = useState(""),
+    [size, limit] = useState(12),
+    [page, go] = useState(1),
+    [busy, wait] = useState(false),
+    [deleteTarget, setDeleteTarget] = useState<Template | null>(null);
+  const { notify } = useToast();
+  const reload = () =>
+    api
+      .get<Template[]>("/templates")
+      .then(set)
+      .catch((e) => notify(e.message, "error"));
+  useEffect(() => {
+    reload();
+    const find = () => {
+      let val = sessionStorage.getItem("find-templates");
+      if (val) {
+        query(val);
+        category("");
+        status("");
+        sessionStorage.removeItem("find-templates");
+      }
+    };
+    find();
+    window.addEventListener("find-templates", find);
+    return () => window.removeEventListener("find-templates", find);
+  }, []);
+  useEffect(() => go(1), [q, cat, state, size]);
+  useLive(reload);
+  const filtered = rows.filter(
+    (t) =>
+      (!cat || t.category === cat) &&
+      (!state || t.status === state) &&
+      [t.name, t.body, t.header, t.footer, t.category, t.status, t.language]
+        .join(" ")
+        .toLowerCase()
+        .includes(q.trim().toLowerCase()),
+  );
+  const pages = Math.max(1, Math.ceil(filtered.length / size));
+  const change = (key: string, v: string | boolean) =>
+    show((t) => t && { ...t, [key]: v });
+  function download(data: Template[]) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(
+      new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }),
+    );
+    a.download = "templates.json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  async function save(call: () => Promise<unknown>) {
+    wait(true);
+    try {
+      await call();
+      show(null);
+      await reload();
+      go(1);
+      notify("Template library updated.", "success");
+    } catch (e: any) {
+      notify(e.message, "error");
+    } finally {
+      wait(false);
+    }
+  }
+  return (
+    <div className="space-y-5">
+      <div className="heading">
+        <div>
+          <h1>WhatsApp templates</h1>
+          <p>Design reusable messages for campaigns and one-to-one chats.</p>
+        </div>
+        <div className="row flex-wrap">
+          <div className="segments">
+            <button
+              title="Grid view"
+              className={!list ? "active" : ""}
+              onClick={() => view(false)}
+            >
+              <LayoutGrid size={16} />
+            </button>
+            <button
+              title="List view"
+              className={list ? "active" : ""}
+              onClick={() => view(true)}
+            >
+              <List size={16} />
+            </button>
+          </div>
+          <button
+            className="hk-btn-secondary"
+            disabled={!filtered.length}
+            onClick={() => download(filtered)}
+          >
+            <Download size={15} />
+            Export {filtered.length}
+          </button>
+          <button className="hk-btn-primary" onClick={() => show(blank)}>
+            <Plus size={16} />
+            Add template
+          </button>
+        </div>
+      </div>
+      <div className="hk-card p-4">
+        <div className="row flex-wrap">
+          <div className="relative flex-1 min-w-[190px]">
+            <Search className="absolute top-3 left-3 muted" size={15} />
             <input
               className="hk-input pl-9"
-              placeholder="Search templates..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              type="search"
+              placeholder="Search by name or message…"
+              value={q}
+              onChange={(e) => query(cleanQuery(e.target.value))}
             />
           </div>
-          <select
-            className="hk-input w-auto min-w-[180px]"
-            value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value)}
-          >
-            <option value="all">All Categories</option>
-            {CATEGORIES.map((cat) => (
-              <option key={cat} value={cat}>
-                {cat}
-              </option>
-            ))}
-          </select>
-        </div>
-        <button type="button" onClick={openNew} className="hk-btn-primary">
-          <Plus className="w-4 h-4" />
-          New Template
-        </button>
-      </div>
-
-      {templates.length === 0 ? (
-        <div className="hk-card">
-          <EmptyState
-            icon={FileText}
-            title="No message templates found"
-            description="Create reusable message templates with personalization variables like {{name}} and {{company}}."
-            action={
-              <button type="button" onClick={openNew} className="hk-btn-primary">
-                Create Template
-              </button>
-            }
+          <div className="row muted">
+            <Tags size={16} />
+            <Select
+              className="w-auto min-w-[150px]"
+              value={cat}
+              onChange={category}
+              options={[
+                { value: "", label: "All categories" },
+                ...categories.map((c) => ({ value: c, label: c })),
+              ]}
+            />
+          </div>
+          <div className="row muted">
+            <Filter size={16} />
+            <Select
+              className="w-auto min-w-[140px]"
+              value={state}
+              onChange={status}
+              options={[
+                { value: "", label: "All statuses" },
+                ...statuses.map((c) => ({ value: c, label: c })),
+              ]}
+            />
+          </div>
+          <Select
+            className="w-auto min-w-[115px]"
+            aria-label="Items per page"
+            value={String(size)}
+            onChange={(val) => limit(+val)}
+            options={[6, 12, 24, 48].map((n) => ({
+              value: String(n),
+              label: `Show ${n}`,
+            }))}
           />
         </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {templates.map((t) => (
-            <div key={t.id} className="hk-card p-5 flex flex-col justify-between gap-4">
-              <div>
-                <div className="flex items-start justify-between gap-2">
-                  <h3 className="font-semibold text-sm">{t.name}</h3>
-                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#075E54]/10 text-[#075E54] dark:bg-[#25D366]/15 dark:text-[#25D366] whitespace-nowrap">
-                    {t.category}
-                  </span>
-                </div>
-                <p className="text-xs text-slate-600 dark:text-slate-300 mt-3 whitespace-pre-wrap leading-relaxed line-clamp-4">
-                  {t.body}
-                </p>
-                {t.variables_used.length > 0 && (
-                  <div className="flex flex-wrap gap-1 mt-3">
-                    {t.variables_used.map((v) => (
-                      <code
-                        key={v}
-                        className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
-                      >
-                        {`{{${v}}}`}
-                      </code>
-                    ))}
-                  </div>
-                )}
-              </div>
-              <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-800 text-xs">
-                <span className="text-slate-400">
-                  {t.include_opt_out ? 'Opt-out included' : 'Standard'}
-                </span>
-                <div className="flex gap-1">
-                  <button
-                    type="button"
-                    onClick={() => openEdit(t)}
-                    className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
-                    title="Edit"
-                  >
-                    <Pencil className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await api.post(`/templates/${t.id}/duplicate`);
-                      notify('Template duplicated.', 'success');
-                      load();
-                    }}
-                    className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
-                    title="Duplicate"
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDeleteTarget(t)}
-                    className="p-1.5 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/40 text-red-500"
-                    title="Delete"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            </div>
+        <div className="row quick flex-wrap">
+          <button
+            className={"pill " + (!cat && !state ? "active" : "")}
+            onClick={() => {
+              status("");
+              category("");
+              query("");
+            }}
+          >
+            All ({rows.length})
+          </button>
+          {[...categories, ...statuses].map((c) => (
+            <button
+              key={c}
+              className={
+                "pill " +
+                (cat === c || state === c ? "active" : colors[c] || "")
+              }
+              onClick={() => {
+                if (categories.includes(c)) category(c === cat ? "" : c);
+                else status(state === c ? "" : c);
+              }}
+            >
+              {c}{" "}
+              <b>
+                {rows.filter((t) => t.category === c || t.status === c).length}
+              </b>
+            </button>
           ))}
+          <small className="muted ml-auto">
+            {filtered.length} of {rows.length} templates
+          </small>
+        </div>
+      </div>
+      <div className={list ? "space-y-3" : "templateGrid"}>
+        {filtered
+          .slice(
+            (Math.min(page, pages) - 1) * size,
+            Math.min(page, pages) * size,
+          )
+          .map((t) => (
+            <article
+              className={"hk-card template " + (list ? "listed" : "")}
+              key={t.id}
+            >
+              <div className="row items-start justify-between">
+                <div className="min-w-0">
+                  <h3 className="font-semibold truncate">{t.name}</h3>
+                  <div className="row mt-2">
+                    <span className={"pill " + colors[t.category]}>
+                      {t.category}
+                    </span>
+                    <small className="muted">{t.language}</small>
+                  </div>
+                </div>
+                <span className={"pill " + colors[t.status]}>
+                  {t.status === "Ready" && <CheckCircle2 size={13} />}
+                  {t.status}
+                </span>
+              </div>
+              {list ? (
+                <p className="muted truncate flex-1">{t.body}</p>
+              ) : (
+                <div className="tplCenter">
+                  <Preview item={t} />
+                </div>
+              )}
+              <footer className="row">
+                <small className="muted mr-auto">
+                  {t.variables_used.length}{" "}
+                  {t.variables_used.length === 1 ? "variable" : "variables"}
+                </small>
+                <button
+                  className="icon"
+                  title="Export template"
+                  onClick={() => download([t])}
+                >
+                  <Download size={16} />
+                </button>
+                <button
+                  className="icon"
+                  title="Duplicate"
+                  onClick={() =>
+                    save(() => api.post("/templates/" + t.id + "/duplicate"))
+                  }
+                >
+                  <Copy size={16} />
+                </button>
+                <button
+                  className="icon"
+                  title="Edit template"
+                  onClick={() => show(t)}
+                >
+                  <Pencil size={16} />
+                </button>
+                <button
+                  className="icon danger"
+                  title="Delete template"
+                  onClick={() => setDeleteTarget(t)}
+                >
+                  <Trash2 size={16} />
+                </button>
+              </footer>
+            </article>
+          ))}
+      </div>
+      {!filtered.length && (
+        <p className="hk-card muted p-10 text-center">No matching templates.</p>
+      )}
+      {pages > 1 && (
+        <div className="row justify-end">
+          <button
+            className="hk-btn-secondary"
+            disabled={page <= 1}
+            onClick={() => go(page - 1)}
+          >
+            Previous
+          </button>
+          {Math.min(page, pages)} / {pages}
+          <button
+            className="hk-btn-secondary"
+            disabled={page >= pages}
+            onClick={() => go(page + 1)}
+          >
+            Next
+          </button>
         </div>
       )}
-
       <Modal
-        open={modalOpen}
-        onClose={() => setModalOpen(false)}
-        title={editing ? 'Edit Template' : 'Create Message Template'}
-        subtitle="Past campaigns preserve their exact immutable message version."
-        maxWidth="max-w-xl"
+        title={edit?.id ? "Edit template" : "Add template"}
+        open={!!edit}
+        maxWidth="max-w-4xl"
+        onClose={() => show(null)}
       >
-        <form onSubmit={save} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="hk-label">Template Name *</label>
-              <input required className="hk-input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-            </div>
-            <div>
-              <label className="hk-label">Category</label>
-              <select className="hk-input" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
-                {CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <label className="hk-label mb-0">Message Body *</label>
-              <div className="flex gap-1">
-                {VARIABLES.map((v) => (
-                  <button
-                    key={v}
-                    type="button"
-                    onClick={() => setForm({ ...form, body: `${form.body}${v}` })}
-                    className="text-[11px] px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-[#128C7E]/15 font-mono"
-                  >
-                    {v}
-                  </button>
-                ))}
+        {edit && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const invalid = Array.from(
+                edit.body.matchAll(/\{\{(.*?)\}\}/g),
+              ).some((m) => !variables.includes(m[1].trim().toLowerCase()));
+              if (invalid)
+                return notify(
+                  "Use the named variables below the message.",
+                  "error",
+                );
+              save(() =>
+                edit.id
+                  ? api.put("/templates/" + edit.id, edit)
+                  : api.post("/templates", edit),
+              );
+            }}
+          >
+            <div className="grid gap-6 md:grid-cols-[1fr_290px]">
+              <div className="space-y-3">
+                <label className="block">
+                  Template name
+                  <input
+                    className="hk-input mt-1"
+                    maxLength={120}
+                    required
+                    value={edit.name}
+                    onChange={(e) => change("name", e.target.value)}
+                    placeholder="order_update"
+                  />
+                </label>
+                <div className="grid sm:grid-cols-3 gap-2">
+                  {(["category", "language", "status"] as const).map((k) => {
+                    const list =
+                      k === "category"
+                        ? categories
+                        : k === "status"
+                          ? statuses
+                          : ["EN", "HI", "GU", "ES", "FR", "AR", "PT"];
+                    return (
+                      <div className="capitalize" key={k}>
+                        <span className="block mb-1">{k}</span>
+                        <Select
+                          value={edit[k]}
+                          onChange={(val) => change(k, val)}
+                          options={list.map((c) => ({ value: c, label: c }))}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+                <input
+                  className="hk-input"
+                  aria-label="Header"
+                  placeholder="Header (optional)"
+                  value={edit.header}
+                  maxLength={100}
+                  onChange={(e) => change("header", e.target.value)}
+                />
+                <textarea
+                  className="hk-input"
+                  required
+                  rows={5}
+                  aria-label="Message"
+                  maxLength={3000}
+                  placeholder="Write your message…"
+                  value={edit.body}
+                  onChange={(e) => change("body", e.target.value)}
+                />
+                <div className="row flex-wrap">
+                  {variables.map((v) => (
+                    <button
+                      key={v}
+                      type="button"
+                      className="pill green"
+                      onClick={() =>
+                        change("body", edit.body + "{{" + v + "}}")
+                      }
+                    >
+                      {"{{" + v + "}}"}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  className="hk-input"
+                  aria-label="Footer"
+                  maxLength={160}
+                  value={edit.footer}
+                  placeholder="Footer (optional)"
+                  onChange={(e) => change("footer", e.target.value)}
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    className="hk-input"
+                    maxLength={40}
+                    value={edit.link_label}
+                    placeholder="Link label"
+                    onChange={(e) => change("link_label", e.target.value)}
+                  />
+                  <input
+                    className="hk-input"
+                    type="url"
+                    required={!!edit.link_label}
+                    placeholder="https://…"
+                    pattern="https://.+"
+                    value={edit.link}
+                    onChange={(e) => change("link", e.target.value)}
+                  />
+                </div>
+                <label className="row">
+                  <input
+                    type="checkbox"
+                    checked={edit.include_opt_out}
+                    onChange={(e) =>
+                      change("include_opt_out", e.target.checked)
+                    }
+                  />
+                  Include opt-out instructions
+                </label>
+                {edit.include_opt_out && (
+                  <input
+                    required
+                    className="hk-input"
+                    value={edit.opt_out_text}
+                    onChange={(e) => change("opt_out_text", e.target.value)}
+                  />
+                )}
+              </div>
+              <div className="space-y-3">
+                <div className="hk-label text-center">Live message preview</div>
+                <div className="phoneMock">
+                  <div className="phoneStatus">
+                    <span>WhatsApp Live</span>
+                    <span>▮▮▮ ▰ 100%</span>
+                  </div>
+                  <div className="phoneHead row">
+                    <span>WA</span>
+                    <div className="truncate">
+                      <b>{edit.name || "my_template_name"}</b>
+                      <small>Template Preview</small>
+                    </div>
+                  </div>
+                  <div className="wall screen">
+                    <Preview item={edit} />
+                  </div>
+                </div>
+                <p className="muted text-xs leading-relaxed">
+                  Local templates use WhatsApp text formatting. Links appear in
+                  the message. Ready templates are available in your inbox and
+                  campaigns.
+                </p>
               </div>
             </div>
-            <textarea
-              required
-              rows={4}
-              className="hk-input"
-              value={form.body}
-              onChange={(e) => setForm({ ...form, body: e.target.value })}
-            />
-          </div>
-
-          <label className="flex items-center gap-2 text-xs">
-            <input
-              type="checkbox"
-              checked={form.include_opt_out}
-              onChange={(e) => setForm({ ...form, include_opt_out: e.target.checked })}
-            />
-            Append opt-out instruction
-          </label>
-          {form.include_opt_out && (
-            <input
-              className="hk-input text-xs"
-              value={form.opt_out_text}
-              onChange={(e) => setForm({ ...form, opt_out_text: e.target.value })}
-            />
-          )}
-
-          <div className="rounded-xl bg-[#e7f8ee] dark:bg-[#0f2c27] p-3 text-xs">
-            <div className="font-semibold text-[#075E54] dark:text-[#25D366] mb-1">Preview</div>
-            <p className="whitespace-pre-wrap">{previewText}</p>
-          </div>
-
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setModalOpen(false)} className="hk-btn-secondary">Cancel</button>
-            <button type="submit" className="hk-btn-primary">Save Template</button>
-          </div>
-        </form>
+            <div className="row justify-end mt-5">
+              <button
+                className="hk-btn-secondary"
+                type="button"
+                onClick={() => show(null)}
+              >
+                Cancel
+              </button>
+              <button disabled={busy} className="hk-btn-primary">
+                Save template
+              </button>
+            </div>
+          </form>
+        )}
       </Modal>
 
       <ConfirmDialog
@@ -291,16 +532,16 @@ export const TemplatesPage: React.FC<{ demoMode: boolean }> = ({ demoMode }) => 
         onClose={() => setDeleteTarget(null)}
         onConfirm={async () => {
           if (!deleteTarget) return;
-          await api.del(`/templates/${deleteTarget.id}`);
-          notify('Template deleted.', 'success');
+          const target = deleteTarget;
           setDeleteTarget(null);
-          load();
+          await save(() => api.del("/templates/" + target.id));
         }}
         title="Delete Template"
-        description={`Delete '${deleteTarget?.name}'? Existing campaigns using it remain unaffected.`}
+        description={`Are you sure you want to delete "${deleteTarget?.name}"?`}
         confirmLabel="Delete"
         danger
+        loading={busy}
       />
     </div>
   );
-};
+}
