@@ -290,9 +290,9 @@ export const BatchesPage: React.FC<BatchesPageProps> = ({
             description="Create a campaign to automatically divide opted-in contacts into locked day-wise batches."
           />
         ) : (
-          <div className="overflow-x-auto">
+          <div className="overflow-auto max-h-[calc(100vh-320px)]">
             <table className="w-full text-sm text-left">
-              <thead className="bg-slate-50 dark:bg-slate-900/60 text-xs uppercase text-slate-500">
+              <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-900 text-xs uppercase text-slate-500">
                 <tr>
                   <th className="px-4 py-3">Day / Campaign</th>
                   <th className="px-4 py-3">Planned Date</th>
@@ -470,7 +470,7 @@ export const BatchesPage: React.FC<BatchesPageProps> = ({
             </a>
           )}
         </div>
-        <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+        <div className="overflow-auto max-h-80 border border-slate-200 dark:border-slate-800 rounded-xl">
           <table className="w-full text-xs text-left">
             <thead className="bg-slate-50 dark:bg-slate-900">
               <tr>

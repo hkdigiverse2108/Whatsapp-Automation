@@ -264,7 +264,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </button>
         </div>
 
-        <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+        <div className="overflow-auto max-h-72 border border-slate-200 dark:border-slate-800 rounded-xl">
           <table className="w-full text-xs text-left">
             <thead className="bg-slate-50 dark:bg-slate-900">
               <tr>

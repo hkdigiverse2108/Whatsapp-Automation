@@ -414,7 +414,7 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
           />
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 max-h-[calc(100vh-340px)] overflow-y-auto pr-1">
           {visibleCampaigns.map((c) => (
             <div
               key={c.id}

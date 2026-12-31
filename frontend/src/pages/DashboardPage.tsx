@@ -593,7 +593,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             No activity logged yet.
           </p>
         ) : (
-          <div className="divide-y divide-slate-100 dark:divide-slate-800">
+          <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-72 overflow-y-auto pr-1">
             {recent_activity.map((item) => (
               <div
                 key={item.id}

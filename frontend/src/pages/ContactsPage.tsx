@@ -682,9 +682,9 @@ export const ContactsPage: React.FC<ContactsPageProps> = () => {
               }
             />
           ) : (
-            <div className="overflow-x-auto">
+            <div className="overflow-auto max-h-[calc(100vh-360px)]">
               <table className="dataTable contactsTable">
-                <thead className="bg-slate-50 dark:bg-slate-900/60 text-xs uppercase text-slate-500 dark:text-slate-400">
+                <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-900 text-xs uppercase text-slate-500 dark:text-slate-400">
                   <tr>
                     <th>
                       <input
@@ -927,9 +927,9 @@ export const ContactsPage: React.FC<ContactsPageProps> = () => {
               description="Your Excel and CSV contact import summaries appear here."
             />
           ) : (
-            <div className="overflow-x-auto">
+            <div className="overflow-auto max-h-[calc(100vh-320px)]">
               <table className="w-full text-sm text-left">
-                <thead className="bg-slate-50 dark:bg-slate-900/60 text-xs uppercase text-slate-500">
+                <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-900 text-xs uppercase text-slate-500">
                   <tr>
                     <th className="px-4 py-3">File</th>
                     <th className="px-4 py-3">Total</th>
@@ -1074,7 +1074,7 @@ export const ContactsPage: React.FC<ContactsPageProps> = () => {
                     Preview (first {Math.min(5, preview.preview_rows.length)}{" "}
                     rows)
                   </h4>
-                  <div className="overflow-x-auto border border-slate-200 dark:border-slate-700 rounded-xl">
+                  <div className="overflow-auto max-h-64 border border-slate-200 dark:border-slate-700 rounded-xl">
                     <table className="w-full text-xs text-left">
                       <thead className="bg-slate-50 dark:bg-slate-900">
                         <tr>

@@ -176,9 +176,9 @@ export const ReportsPage: React.FC = () => {
             description="Adjust filters or create and run a campaign to populate report records."
           />
         ) : (
-          <div className="overflow-x-auto">
+          <div className="overflow-auto max-h-[calc(100vh-320px)]">
             <table className="w-full text-xs text-left">
-              <thead className="bg-slate-50 dark:bg-slate-900/60 uppercase text-slate-500">
+              <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-900 uppercase text-slate-500">
                 <tr>
                   <th className="px-4 py-3">Contact</th>
                   <th className="px-4 py-3">Phone</th>

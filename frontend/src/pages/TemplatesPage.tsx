@@ -257,7 +257,7 @@ export function TemplatesPage() {
           </small>
         </div>
       </div>
-      <div className={list ? "space-y-3" : "templateGrid"}>
+      <div className={(list ? "space-y-3" : "templateGrid") + " max-h-[calc(100vh-340px)] overflow-y-auto pr-1"}>
         {filtered
           .slice(
             (Math.min(page, pages) - 1) * size,

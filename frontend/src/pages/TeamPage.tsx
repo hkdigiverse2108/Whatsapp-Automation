@@ -585,7 +585,7 @@ export function TeamPage() {
           </small>
         </div>
       </div>
-      <div className="hk-card">
+      <div className="hk-card max-h-[calc(100vh-350px)] overflow-y-auto">
         {visible.map((x) => (
           <div className="teamRow" key={x.id}>
             <div className="row">

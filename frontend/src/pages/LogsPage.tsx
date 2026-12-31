@@ -138,9 +138,9 @@ export const LogsPage: React.FC<{ refreshTick: number }> = ({
             description="System events, imports, batch runs, and masked message audit logs appear here."
           />
         ) : (
-          <div className="overflow-x-auto">
+          <div className="overflow-auto max-h-[calc(100vh-340px)]">
             <table className="w-full text-sm text-left">
-              <thead className="bg-slate-50 dark:bg-slate-900/60 text-xs uppercase text-slate-500">
+              <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-900 text-xs uppercase text-slate-500">
                 <tr>
                   <th className="px-4 py-3">Timestamp</th>
                   <th className="px-4 py-3">Category</th>

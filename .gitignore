@@ -5,6 +5,7 @@ node_modules/
 profiles/
 .wwebjs_cache/
 .wwebjs_auth/
+.tmp/
 storage/
 dist/
 .venv/
