@@ -235,6 +235,7 @@ export interface DashboardData {
 
 export interface AppSettings {
   app_name: string;
+  app_logo?: string;
   company_name: string;
   company_logo: string;
   default_country_code: string;

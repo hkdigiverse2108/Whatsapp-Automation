@@ -59,14 +59,20 @@ const groups: [string, [PageId, string, typeof Users][]][] = [
     ],
   ],
 ];
-export function Logo({ name = "HK Connect" }: { name?: string }) {
+export function Logo({
+  name = "HK Connect",
+  src,
+}: {
+  name?: string;
+  src?: string;
+}) {
   return (
     <div className="logo">
       <span>
         <img
-          src={logoMark}
+          src={src || logoMark}
           alt={name}
-          className="w-9 h-9 object-contain"
+          className="w-9 h-9 object-contain transition-transform duration-300"
         />
       </span>
       <b className="truncate">{name}</b>
@@ -96,6 +102,7 @@ export function AppLayout({
   onToggleTheme,
   whatsappStatus: wa,
   appName,
+  appLogo,
 }: React.PropsWithChildren<{
   user: Account;
   onLogout: () => void;
@@ -105,6 +112,7 @@ export function AppLayout({
   onToggleTheme: () => void;
   whatsappStatus: WhatsAppStatus | null;
   appName: string;
+  appLogo?: string;
 }>) {
   const [open, setOpen] = useState(false),
     [small, setSmall] = useState(false),
@@ -196,7 +204,7 @@ export function AppLayout({
       )}
       <aside>
         <div className="brand">
-          <Logo name={appName} />
+          <Logo name={appName} src={appLogo} />
           <button className="mobile" onClick={() => setOpen(false)}>
             <X size={17} />
           </button>

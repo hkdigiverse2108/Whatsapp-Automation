@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import logoMark from "./assets/logo-mark.png";
+import defaultFavicon from "./assets/favicon.png";
 import { AppLayout } from "./layouts/AppLayout";
 import { ToastProvider, useToast } from "./components/ui/Toast";
 import { api, setWorkspace } from "./services/api";
@@ -34,6 +35,7 @@ const AppInner: React.FC = () => {
   }>({});
   const [darkMode, setDarkMode] = useState(false);
   const [appName, setAppName] = useState("HK Connect");
+  const [appLogo, setAppLogo] = useState("");
   const [waStatus, setWaStatus] = useState<WhatsAppStatus | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
 
@@ -55,6 +57,7 @@ const AppInner: React.FC = () => {
           : Promise.resolve(null),
       ]);
       setAppName(s.app_name || "HK Connect");
+      setAppLogo(s.app_logo || "");
       const isDark = s.theme === "dark";
       setDarkMode(isDark);
       document.documentElement.classList.toggle("dark", isDark);
@@ -62,6 +65,8 @@ const AppInner: React.FC = () => {
       deadline(expiresAt);
       setAuthUser(meRes.user);
     } catch (e: any) {
+      setAppName("HK Connect");
+      setAppLogo("");
       setAuthUser(null);
       if (e.status !== 401)
         notify(
@@ -101,6 +106,8 @@ const AppInner: React.FC = () => {
       setDarkMode(false);
       setBatchNavOpts({});
       document.documentElement.classList.remove("dark");
+      setAppName("HK Connect");
+      setAppLogo("");
       setAuthUser(null);
       setWaStatus(null);
       setPage("dashboard");
@@ -266,14 +273,25 @@ const AppInner: React.FC = () => {
     setPage(target);
   };
 
+  useEffect(() => {
+    const titleName = appName || "HK Connect";
+    document.title = `${titleName} – WhatsApp Campaign Manager`;
+    const href = appLogo || defaultFavicon;
+    document
+      .querySelectorAll<HTMLLinkElement>('link[rel="icon"], link[rel="apple-touch-icon"]')
+      .forEach((link) => {
+        link.href = href;
+      });
+  }, [appName, appLogo]);
+
   if (!authChecked)
     return (
       <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-[var(--bg)] text-[var(--ink)] p-6">
         <div className="relative flex items-center justify-center w-16 h-16">
           <span className="absolute inset-0 rounded-full border-2 border-emerald-500/20 border-t-emerald-600 animate-spin" />
           <img
-            src={logoMark}
-            alt="HK Connect"
+            src={appLogo || logoMark}
+            alt={appName}
             className="w-10 h-10 object-contain"
           />
         </div>
@@ -301,6 +319,7 @@ const AppInner: React.FC = () => {
       onToggleTheme={handleToggleTheme}
       whatsappStatus={waStatus}
       appName={appName}
+      appLogo={appLogo}
     >
       <React.Suspense
         fallback={
@@ -353,7 +372,10 @@ const AppInner: React.FC = () => {
             {page === "logs" && <LogsPage refreshTick={refreshTick} />}
             {page === "reports" && <ReportsPage />}
             {page === "settings" && (
-              <SettingsPage onSettingsChanged={loadBootstrap} />
+              <SettingsPage
+                onSettingsChanged={loadBootstrap}
+                isSuperAdmin={authUser.role === "super_admin"}
+              />
             )}
             {page === "help" && <HelpPage />}
           </div>

@@ -1,6 +1,8 @@
+import base64, io
 from zoneinfo import available_timezones
 from typing import Literal
-from fastapi import APIRouter, Depends
+from PIL import Image, ImageOps
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from bson import BSON
 from app.database import DATA, Workspace, uid, check, col, get_db, stamp
@@ -11,6 +13,7 @@ DB = Depends(get_db)
 
 class Prefs(BaseModel):
     app_name: str = Field(min_length=1, max_length=60)
+    app_logo: str = Field(default="", max_length=2900000)
     company_name: str = Field(max_length=120)
     default_country_code: str = Field(pattern=r"^\+[1-9]\d{0,2}$")
     default_daily_limit: int = Field(ge=1, le=5000)
@@ -30,9 +33,40 @@ def write(db, **changes):
     return {**db.prefs, **changes}
 
 
+def clean_logo(value: str) -> str:
+    if not value:
+        return ""
+    if value.startswith("data:image/png;base64,") and len(value) <= 200000:
+        pass
+    try:
+        raw = base64.b64decode(value.split(",", 1)[1], validate=True)
+        with Image.open(io.BytesIO(raw), formats=["PNG", "JPEG", "WEBP"]) as im:
+            if im.width * im.height > 16000000:
+                raise ValueError()
+            img = ImageOps.exif_transpose(im).convert("RGBA")
+            img.thumbnail((192, 192), Image.LANCZOS)
+            canvas = Image.new("RGBA", (192, 192), (0, 0, 0, 0))
+            canvas.paste(
+                img, ((192 - img.width) // 2, (192 - img.height) // 2), img
+            )
+            out = io.BytesIO()
+            canvas.save(out, "PNG", optimize=True)
+            return "data:image/png;base64," + base64.b64encode(out.getvalue()).decode()
+    except Exception:
+        raise HTTPException(422, "Choose a PNG, JPEG or WebP logo up to 2 MB.")
+
+
 @router.get("/settings")
 def read(db: Workspace = DB):
-    return db.prefs
+    prefs = dict(db.prefs)
+    if db.user.get("role") != "super_admin":
+        sa = col("users").find_one({"role": "super_admin"})
+        if sa and sa.get("prefs"):
+            if sa["prefs"].get("app_name"):
+                prefs["app_name"] = sa["prefs"]["app_name"]
+            if sa["prefs"].get("app_logo"):
+                prefs["app_logo"] = sa["prefs"]["app_logo"]
+    return prefs
 
 
 @router.put("/settings")
@@ -45,9 +79,14 @@ def save(d: Prefs, db: Workspace = DB):
         d.default_daily_limit <= d.overall_daily_limit,
         "Default batch size exceeds overall limit.",
     )
+    payload = d.model_dump()
+    if db.user.get("role") == "super_admin":
+        payload["app_logo"] = clean_logo(d.app_logo)
+    else:
+        payload.pop("app_logo", None)
     with db.atomic():
         db.log("settings", "update", "Workspace preferences updated")
-        result = write(db, **d.model_dump())
+        result = write(db, **payload)
     from app.services.access import publish
 
     publish(db.ws, "preferences")

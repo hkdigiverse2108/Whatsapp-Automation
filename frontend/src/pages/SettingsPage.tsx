@@ -1,7 +1,8 @@
 import { useLive } from "../services/live";
 import { PasswordField } from "../components/PasswordField";
 import React, { useCallback, useEffect, useState } from "react";
-import { Database, RotateCcw, Save, Trash2 } from "lucide-react";
+import { CheckCircle2, Database, RotateCcw, Save, Trash2, Upload } from "lucide-react";
+import defaultLogoMark from "../assets/logo-mark.png";
 import { api, formatDateTime } from "../services/api";
 import { AppSettings } from "../types";
 import { ConfirmDialog } from "../components/ui/Modal";
@@ -10,6 +11,7 @@ import { Select } from "../components/ui/Select";
 
 interface SettingsPageProps {
   onSettingsChanged: () => Promise<void>;
+  isSuperAdmin?: boolean;
 }
 
 const TIMEZONES = [
@@ -23,12 +25,14 @@ const TIMEZONES = [
 
 export const SettingsPage: React.FC<SettingsPageProps> = ({
   onSettingsChanged,
+  isSuperAdmin = false,
 }) => {
   const { notify } = useToast();
   const [form, setForm] = useState<AppSettings | null>(null);
   const [backups, setBackups] = useState<any[]>([]);
   const dirty = React.useRef(false);
   const [saving, setSaving] = useState(false);
+  const [savedAnim, setSavedAnim] = useState(false);
   const [restoreId, setRestoreId] = useState<number | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
 
@@ -60,15 +64,34 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     e.preventDefault();
     setSaving(true);
     try {
-      await api.put("/settings", { values: form });
+      await api.put("/settings", form);
       dirty.current = false;
       await onSettingsChanged();
-      notify("Settings saved.", "success");
+      setSavedAnim(true);
+      setTimeout(() => setSavedAnim(false), 1800);
+      notify("Settings saved and branding updated.", "success");
     } catch (err: any) {
       notify(err.message || "Failed to save settings", "error");
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleLogoFile = (file?: File) => {
+    if (!file || !form) return;
+    if (
+      file.size > 2097152 ||
+      !["image/jpeg", "image/png", "image/webp"].includes(file.type)
+    ) {
+      notify("Choose a PNG, JPEG or WebP logo up to 2 MB.", "error");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      dirty.current = true;
+      setForm({ ...form, app_logo: String(reader.result || "") });
+    };
+    reader.readAsDataURL(file);
   };
 
   const createBackup = async () => {
@@ -106,6 +129,62 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {isSuperAdmin && (
+            <div className="sm:col-span-2">
+              <label className="hk-label">Application Logo (Sidebar &amp; Favicon)</label>
+              <div className="flex flex-wrap items-center gap-4">
+                <div
+                  className={`uploadBox flex-1 min-w-[240px] cursor-pointer transition-all duration-300 ${
+                    savedAnim ? "ring-2 ring-emerald-500 scale-[1.01]" : ""
+                  }`}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    handleLogoFile(e.dataTransfer.files[0]);
+                  }}
+                >
+                  <img
+                    src={form.app_logo || defaultLogoMark}
+                    alt="Application logo preview"
+                    className={`w-11 h-11 rounded-xl object-contain transition-transform duration-500 ${
+                      savedAnim ? "scale-110" : ""
+                    }`}
+                  />
+                  <label className="flex-1 cursor-pointer">
+                    <span className="inline-flex items-center gap-1.5 text-sm font-medium">
+                      <Upload size={15} />
+                      {form.app_logo ? "Change application logo" : "Upload application logo"}
+                    </span>
+                    <small className="block muted">
+                      PNG, JPG, WebP · up to 2 MB · updates sidebar, loader &amp; browser favicon
+                    </small>
+                    <input
+                      type="file"
+                      className="sr-only"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={(e) => {
+                        handleLogoFile(e.target.files?.[0]);
+                        e.target.value = "";
+                      }}
+                    />
+                  </label>
+                </div>
+                {form.app_logo && (
+                  <button
+                    type="button"
+                    className="hk-btn-secondary"
+                    onClick={() => {
+                      dirty.current = true;
+                      setForm({ ...form, app_logo: "" });
+                    }}
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                    Reset default
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
           <div>
             <label className="hk-label">Application Name</label>
             <input
@@ -201,9 +280,19 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </label>
 
         <div className="flex justify-end">
-          <button type="submit" disabled={saving} className="hk-btn-primary">
-            <Save className="w-4 h-4" />
-            {saving ? "Saving..." : "Save Settings"}
+          <button
+            type="submit"
+            disabled={saving}
+            className={`hk-btn-primary transition-all duration-300 ${
+              savedAnim ? "bg-emerald-600 scale-105 shadow-md" : ""
+            }`}
+          >
+            {savedAnim ? (
+              <CheckCircle2 className="w-4 h-4 animate-bounce" />
+            ) : (
+              <Save className="w-4 h-4" />
+            )}
+            {saving ? "Saving..." : savedAnim ? "Saved!" : "Save Settings"}
           </button>
         </div>
       </form>
