@@ -1,4 +1,5 @@
-import base64, io, secrets
+import base64, html, io, secrets, smtplib, ssl
+from email.message import EmailMessage
 from typing import Literal
 from PIL import Image, ImageOps
 from fastapi import APIRouter, Depends, Request
@@ -121,9 +122,96 @@ def users():
     return [public(u) for u in col("users").find().sort("created_at", 1)]
 
 
+def send_welcome_email(u, raw_password: str, creator_name: str):
+    m = EmailMessage()
+    m["From"] = settings.smtp_from
+    m["To"] = u["email"]
+    m["Subject"] = "Your HK Connect sub-admin account credentials"
+    m.set_content(
+        f"Hello {u['full_name']},\n\n"
+        f"Your HK Connect sub-admin account has been created by {creator_name}.\n\n"
+        f"Login Email: {u['email']}\n"
+        f"Password: {raw_password}\n"
+        f"Role: Sub-admin ({u['name']})\n\n"
+        "When signing in, you will also enter the 6-digit verification code sent to this email.\n"
+        "Keep your credentials private."
+    )
+    m.add_alternative(
+        f"""<div style="background:#eef5f4;padding:28px 12px;font:15px Arial,sans-serif;color:#163232">
+  <div style="max-width:500px;margin:auto;background:#ffffff;border-radius:18px;overflow:hidden;border:1px solid #dde6e5">
+    <div style="background:#075e54;color:#ffffff;font-size:20px;font-weight:bold;padding:22px 30px">HK Connect</div>
+    <div style="padding:26px 30px">
+      <h2 style="margin:0 0 12px;font-size:20px;color:#0f2928">Welcome, {html.escape(u['full_name'])}</h2>
+      <p style="margin:0 0 18px;line-height:1.5;color:#3d5351">
+        Your sub-admin account has been created by <b>{html.escape(creator_name)}</b>. Use the credentials below to sign in to your workspace:
+      </p>
+      <div style="background:#f3f9f7;border:1px solid #cfe7df;border-radius:12px;padding:16px 18px;margin-bottom:18px">
+        <div style="margin-bottom:10px">
+          <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.6px;color:#546664;font-weight:bold">Login Email</div>
+          <div style="font-size:15px;font-weight:bold;color:#0f2928;margin-top:2px">{html.escape(u['email'])}</div>
+        </div>
+        <div style="margin-bottom:10px">
+          <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.6px;color:#546664;font-weight:bold">Password</div>
+          <div style="font-family:monospace;font-size:15px;font-weight:bold;color:#036854;background:#e2f7f0;display:inline-block;padding:4px 10px;border-radius:6px;margin-top:3px">{html.escape(raw_password)}</div>
+        </div>
+        <div>
+          <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.6px;color:#546664;font-weight:bold">Role</div>
+          <div style="font-size:14px;color:#0f2928;margin-top:2px">Sub-admin · {html.escape(u['name'])}</div>
+        </div>
+      </div>
+      <p style="margin:0 0 14px;font-size:13px;line-height:1.5;color:#546664">
+        Every sign-in requires a 6-digit verification code sent to this email address. Please keep your password private and update it in Settings after signing in.
+      </p>
+      <hr style="border:0;border-top:1px solid #dde6e5;margin:20px 0">
+      <small style="color:#6c7f7d">This is an automated message from HK Connect.</small>
+    </div>
+  </div>
+</div>""",
+        subtype="html",
+    )
+    ctx = ssl.create_default_context()
+    smtp = smtplib.SMTP_SSL if settings.smtp_ssl else smtplib.SMTP
+    with smtp(
+        settings.smtp_host,
+        settings.smtp_port,
+        timeout=15,
+        **({"context": ctx} if settings.smtp_ssl else {}),
+    ) as s:
+        if not settings.smtp_ssl:
+            s.starttls(context=ctx)
+        if settings.smtp_username:
+            s.login(settings.smtp_username, settings.smtp_password)
+        s.send_message(m)
+
+
 @router.post("/users", status_code=201)
 def create(d: Account, request: Request):
-    return audit(request, add(d, "sub_admin"), "Account created")
+    u = add(d, "sub_admin")
+    res = audit(request, u, "Account created")
+    email_sent = False
+    try:
+        send_welcome_email(u, d.password, request.state.user["full_name"])
+        email_sent = True
+    except (OSError, ValueError, smtplib.SMTPException):
+        email_sent = False
+    return {**res, "email_sent": email_sent}
+
+
+@router.delete("/users/{key}")
+def delete_user(key: int, request: Request):
+    u = sub(key)
+    col("sessions").delete_many({"user_id": key})
+    from app.services.access import invalidate
+
+    invalidate(key)
+    col("users").delete_one({"id": key})
+    Workspace(request.state.user).log(
+        "admin",
+        "Account deleted",
+        "Account deleted · " + u["full_name"],
+        target_id=key,
+    )
+    return {"ok": True}
 
 
 @router.put("/users/{key}/password")
@@ -157,10 +245,12 @@ def access(key: int, d: Access, request: Request):
 
 
 @router.get("/users/{key}/activity")
-def activity(key: int, query: str = "", page: int = 1):
+def activity(key: int, query: str = "", page: int = 1, status: str = ""):
     db = Workspace(target(key))
     check(page >= 1)
     q = search(query, "name client_name campaign_type")
+    if status:
+        q["status"] = status
     return dict(
         campaigns=list(
             db.find("campaigns", q)
@@ -169,7 +259,7 @@ def activity(key: int, query: str = "", page: int = 1):
             .limit(20)
         ),
         total=db.count("campaigns", q),
-        events=list(db.find("logs").sort("created_at", -1).limit(100)),
+        events=list(db.find("logs").sort("created_at", -1).limit(200)),
     )
 
 

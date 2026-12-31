@@ -8,13 +8,14 @@ import {
   ChevronRight,
   Search,
   Filter,
+  Trash2,
 } from "lucide-react";
 import { Select } from "../components/ui/Select";
 import { Account } from "../types";
 import { api, formatDateTime as date } from "../services/api";
 import { cleanQuery, matches } from "../services/search";
 import { useToast } from "../components/ui/Toast";
-import { Modal } from "../components/ui/Modal";
+import { ConfirmDialog, Modal } from "../components/ui/Modal";
 import { PasswordField } from "../components/PasswordField";
 import { Avatar } from "../layouts/AppLayout";
 const titles: Record<string, string> = {
@@ -58,6 +59,11 @@ function Activity({ user }: { user: Account }) {
     [page, go] = useState(1),
     [cid, open] = useState(0),
     [batch, filter] = useState(""),
+    [campStatus, setCampStatus] = useState(""),
+    [actTab, setActTab] = useState<"events" | "campaigns">("events"),
+    [evQuery, setEvQuery] = useState(""),
+    [evCat, setEvCat] = useState("all"),
+    [evSev, setEvSev] = useState("all"),
     [data, set] = useState<any>(),
     [err, error] = useState("");
   const [tick, refresh] = useState(0);
@@ -78,6 +84,7 @@ function Activity({ user }: { user: Account }) {
       page: String(page),
     });
     if (batch) params.set("batch", batch);
+    if (!cid && campStatus) params.set("status", campStatus);
     const timer = setTimeout(
       () =>
         api
@@ -100,32 +107,201 @@ function Activity({ user }: { user: Account }) {
       clearTimeout(timer);
       active = false;
     };
-  }, [user.id, q, page, cid, batch, tick]);
+  }, [user.id, q, page, cid, batch, campStatus, tick]);
   const c = data?.campaign;
+  const events: any[] = data?.events || [];
+  const visibleEvents = events.filter(
+    (e) =>
+      (evCat === "all" || e.category === evCat) &&
+      (evSev === "all" || e.severity === evSev) &&
+      matches(
+        evQuery,
+        e.category,
+        e.action,
+        e.severity,
+        e.summary,
+        e.details?.features?.join(" ") || "",
+      ),
+  );
   return (
     <div className="space-y-4">
-      <div className="row flex-wrap">
-        {!!cid && (
-          <button className="hk-btn-secondary" onClick={() => change(0)}>
-            <ArrowLeft size={16} />
-            Campaigns
-          </button>
-        )}
-        <input
-          className="hk-input flex-1 min-w-[190px]"
-          type="search"
-          placeholder={
-            cid
-              ? "Search names, phones or outcomes…"
-              : "Search campaigns or clients…"
-          }
-          value={q}
-          onChange={(e) => {
-            query(cleanQuery(e.target.value));
-            go(1);
-          }}
-        />
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-2.5">
+        <button
+          type="button"
+          onClick={() => setActTab("events")}
+          className={`pill ${actTab === "events" ? "active" : ""}`}
+        >
+          Activity &amp; Audit Log <b>{events.length}</b>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActTab("campaigns")}
+          className={`pill ${actTab === "campaigns" ? "active" : ""}`}
+        >
+          Campaigns <b>{data?.total ?? 0}</b>
+        </button>
       </div>
+
+      {actTab === "events" ? (
+        <div className="space-y-3">
+          <div className="hk-card p-3">
+            <div className="row flex-wrap md:justify-end">
+              <div className="relative flex-1 min-w-[190px]">
+                <Search className="absolute top-3 left-3 muted" size={15} />
+                <input
+                  type="search"
+                  className="hk-input pl-9"
+                  placeholder="Search actions, categories or details…"
+                  value={evQuery}
+                  onChange={(e) => setEvQuery(cleanQuery(e.target.value))}
+                />
+              </div>
+              <Select
+                className="w-auto min-w-[150px]"
+                value={evCat}
+                onChange={setEvCat}
+                options={[
+                  { value: "all", label: "All Categories" },
+                  { value: "admin", label: "Admin / Access" },
+                  { value: "campaign", label: "Campaigns" },
+                  { value: "batch", label: "Batches" },
+                  { value: "import", label: "Imports" },
+                  { value: "template", label: "Templates" },
+                  { value: "message", label: "Messages" },
+                  { value: "consent", label: "Consent / Opt-out" },
+                  { value: "whatsapp", label: "WhatsApp Session" },
+                  { value: "system", label: "System / Login" },
+                  { value: "settings", label: "Settings" },
+                ]}
+              />
+              <Select
+                className="w-auto min-w-[135px]"
+                value={evSev}
+                onChange={setEvSev}
+                options={[
+                  { value: "all", label: "All Severities" },
+                  { value: "info", label: "Info" },
+                  { value: "success", label: "Success" },
+                  { value: "warning", label: "Warning" },
+                  { value: "error", label: "Error" },
+                ]}
+              />
+            </div>
+            <div className="row quick flex-wrap">
+              <button
+                type="button"
+                className={"pill " + (evSev === "all" && evCat === "all" ? "active" : "")}
+                onClick={() => {
+                  setEvSev("all");
+                  setEvCat("all");
+                  setEvQuery("");
+                }}
+              >
+                All ({events.length})
+              </button>
+              {["info", "success", "warning", "error"].map((s) => (
+                <button
+                  type="button"
+                  key={s}
+                  className={"pill " + (evSev === s ? "active" : "")}
+                  onClick={() => setEvSev(evSev === s ? "all" : s)}
+                >
+                  {s.charAt(0).toUpperCase() + s.slice(1)}{" "}
+                  <b>{events.filter((e) => e.severity === s).length}</b>
+                </button>
+              ))}
+              <small className="muted ml-auto">
+                {visibleEvents.length} of {events.length} events
+              </small>
+            </div>
+          </div>
+
+          {err ? (
+            <p role="alert">{err}</p>
+          ) : !data ? (
+            <p className="muted">Loading…</p>
+          ) : !visibleEvents.length ? (
+            <p className="muted p-4 text-center">No matching activity events.</p>
+          ) : (
+            <div className="border border-slate-200 dark:border-slate-800 rounded-xl max-h-96 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+              {visibleEvents.map((e: any) => (
+                <div
+                  className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs"
+                  key={e.id}
+                >
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                    <span className="uppercase tracking-wide font-semibold text-[10px] px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 shrink-0">
+                      {e.category}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-medium shrink-0 ${
+                        e.severity === "success"
+                          ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+                          : e.severity === "warning"
+                            ? "bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300"
+                            : e.severity === "error"
+                              ? "bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300"
+                              : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                      }`}
+                    >
+                      {e.severity || "info"}
+                    </span>
+                    <span className="truncate">
+                      {e.summary}
+                      {e.details?.features &&
+                        " · " + e.details.features.join(", ")}
+                    </span>
+                  </div>
+                  <span className="muted shrink-0">{date(e.created_at)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
+          <div className="row flex-wrap">
+            {!!cid && (
+              <button className="hk-btn-secondary" onClick={() => change(0)}>
+                <ArrowLeft size={16} />
+                Campaigns
+              </button>
+            )}
+            <div className="relative flex-1 min-w-[190px]">
+              <Search className="absolute top-3 left-3 muted" size={15} />
+              <input
+                className="hk-input pl-9"
+                type="search"
+                placeholder={
+                  cid
+                    ? "Search names, phones or outcomes…"
+                    : "Search campaigns or clients…"
+                }
+                value={q}
+                onChange={(e) => {
+                  query(cleanQuery(e.target.value));
+                  go(1);
+                }}
+              />
+            </div>
+            {!cid && (
+              <Select
+                className="w-auto min-w-[145px]"
+                value={campStatus}
+                onChange={(v) => {
+                  setCampStatus(v);
+                  go(1);
+                }}
+                options={[
+                  { value: "", label: "All statuses" },
+                  { value: "active", label: "Active" },
+                  { value: "draft", label: "Draft" },
+                  { value: "paused", label: "Paused" },
+                  { value: "completed", label: "Completed" },
+                ]}
+              />
+            )}
+          </div>
       {err ? (
         <p role="alert">{err}</p>
       ) : !data ? (
@@ -269,18 +445,6 @@ function Activity({ user }: { user: Account }) {
           </button>
         </div>
       )}
-      {data?.events && (
-        <>
-          <h3 className="font-semibold">Recent activity</h3>
-          {data.events.map((e: any) => (
-            <div className="row justify-between text-xs" key={e.id}>
-              <span>
-                {e.summary}
-                {e.details?.features && " · " + e.details.features.join(", ")}
-              </span>
-              <span className="muted">{date(e.created_at)}</span>
-            </div>
-          ))}
         </>
       )}
     </div>
@@ -292,7 +456,8 @@ export function TeamPage() {
     [mode, show] = useState(""),
     [id, select] = useState(0),
     [photo, profile] = useState(""),
-    [busy, wait] = useState(false);
+    [busy, wait] = useState(false),
+    [deleteTarget, setDeleteTarget] = useState<Account | null>(null);
   const { notify } = useToast();
   const load = () =>
     api
@@ -310,14 +475,23 @@ export function TeamPage() {
     profile("");
     show(action);
   }
-  async function save(fn: () => Promise<unknown>, close = true) {
+  async function save(fn: () => Promise<any>, close = true, okMsg = "Changes saved.") {
     if (busy) return;
     wait(true);
     try {
-      await fn();
+      const res = await fn();
       if (close) show("");
       await load();
-      notify("Changes saved.", "success");
+      if (res && typeof res.email_sent === "boolean") {
+        notify(
+          res.email_sent
+            ? "Sub-admin created and login credentials emailed."
+            : "Sub-admin created, but welcome email could not be sent.",
+          res.email_sent ? "success" : "warning",
+        );
+      } else {
+        notify(okMsg, "success");
+      }
     } catch (e: any) {
       notify(e.message, "error");
       await load();
@@ -445,7 +619,7 @@ export function TeamPage() {
                 Last login · {date(x.last_login_at)}
               </p>
             </div>
-            <div className="row flex-wrap">
+            <div className="row flex-wrap md:justify-end">
               <button
                 className="hk-btn-secondary"
                 onClick={() => open("Activity", x.id)}
@@ -453,12 +627,23 @@ export function TeamPage() {
                 Activity
               </button>
               {x.role !== "super_admin" && (
-                <button
-                  className="hk-btn-primary"
-                  onClick={() => open("Access", x.id)}
-                >
-                  Manage
-                </button>
+                <>
+                  <button
+                    className="hk-btn-primary"
+                    onClick={() => open("Access", x.id)}
+                  >
+                    Manage
+                  </button>
+                  <button
+                    type="button"
+                    className="hk-btn-secondary text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+                    title="Delete sub-admin"
+                    onClick={() => setDeleteTarget(x)}
+                  >
+                    <Trash2 size={15} />
+                    Delete
+                  </button>
+                </>
               )}
             </div>
           </div>
@@ -666,6 +851,25 @@ export function TeamPage() {
           </form>
         )}
       </Modal>
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={async () => {
+          if (!deleteTarget) return;
+          const target = deleteTarget;
+          setDeleteTarget(null);
+          await save(
+            () => api.del("/admin/users/" + target.id),
+            false,
+            `Deleted sub-admin ${target.full_name}.`,
+          );
+        }}
+        title="Delete sub-admin"
+        description={`Are you sure you want to permanently delete ${deleteTarget?.full_name} (${deleteTarget?.email})? All active sessions for this account will be revoked.`}
+        confirmLabel="Delete"
+        danger
+        loading={busy}
+      />
     </div>
   );
 }

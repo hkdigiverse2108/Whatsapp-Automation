@@ -159,44 +159,22 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   const isFreshWorkspace =
     cards.total_contacts === 0 && cards.total_campaigns === 0;
 
-  if (isFreshWorkspace)
-    return (
-      <div className="space-y-6">
-        <div className="heading">
-          <div>
-            <h1>Dashboard</h1>
-            <p>Get your workspace ready for the first conversation.</p>
-          </div>
+  return (
+    <div className="space-y-6">
+      <div className="heading">
+        <div>
+          <h1>Dashboard</h1>
+          <p>Contact activity and campaign progress for {data.today}.</p>
         </div>
-        <div className="welcomePanel">
-          <div>
-            <span className="text-xs font-semibold tracking-widest uppercase">
-              {connected ? "Device connected" : "Getting started"}
-            </span>
-            <h1>{connected ? "Open your inbox" : "Connect your WhatsApp"}</h1>
-            <p>
-              {connected
-                ? "View recent conversations and reply from this workspace."
-                : "Scan a QR code with your phone to bring your chats into HK Connect."}
-            </p>
-            <button
-              className="row"
-              disabled={!features.includes(connected ? "inbox" : "whatsapp")}
-              onClick={() => onNavigate(connected ? "inbox" : "whatsapp")}
-            >
-              {connected ? (
-                <MessagesSquare size={18} />
-              ) : (
-                <Smartphone size={18} />
-              )}
-              {connected ? "View chats" : "Link a device"}
-            </button>
-          </div>
-          <div className="welcomeArt" aria-hidden>
-            <MessagesSquare size={84} />
-          </div>
-        </div>
-        <h2 className="text-lg font-semibold">Set up your first campaign</h2>
+        <button
+          className="hk-btn-primary"
+          disabled={!features.includes("inbox")}
+          onClick={() => onNavigate("inbox")}
+        >
+          <MessagesSquare size={17} /> Open inbox
+        </button>
+      </div>
+      {isFreshWorkspace && (
         <div className="grid md:grid-cols-3 gap-4">
           {(
             [
@@ -204,7 +182,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 "contacts",
                 Users,
                 "Add contacts",
-                "Import a spreadsheet or save contacts individually. Organize them into groups.",
+                "Import a spreadsheet, add from WhatsApp, or save contacts individually.",
               ],
               [
                 "templates",
@@ -240,23 +218,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               </button>
             ))}
         </div>
-      </div>
-    );
-  return (
-    <div className="space-y-6">
-      <div className="heading">
-        <div>
-          <h1>Dashboard</h1>
-          <p>Contact activity and campaign progress for {data.today}.</p>
-        </div>
-        <button
-          className="hk-btn-primary"
-          disabled={!features.includes("inbox")}
-          onClick={() => onNavigate("inbox")}
-        >
-          <MessagesSquare size={17} /> Open inbox
-        </button>
-      </div>
+      )}
       {/* 10 KPI Overview Cards */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
         {kpis.map((k) => {
