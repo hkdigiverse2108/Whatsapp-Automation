@@ -45,6 +45,7 @@ services:
       start_period: 15s
   redis:
     image: redis:7-alpine
+    user: redis
     restart: unless-stopped
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     security_opt: ["no-new-privileges:true"]
