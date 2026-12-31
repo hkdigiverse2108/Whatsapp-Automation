@@ -82,7 +82,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   };
 
   return (
-    <div className="space-y-6 max-w-4xl">
+    <div className="space-y-6">
+      <div className="heading">
+        <div>
+          <h1>Settings</h1>
+          <p>Manage workspace preferences, password security and backups.</p>
+        </div>
+      </div>
       <form
         onChange={() => {
           dirty.current = true;

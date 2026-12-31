@@ -42,7 +42,29 @@ select {
   transition:
     background 0.15s,
     border 0.15s,
-    box-shadow 0.15s;
+    box-shadow 0.15s,
+    color 0.15s;
+}
+@keyframes pageEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.pageEnter {
+  animation: pageEnter 0.16s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.inboxMain > .pageEnter {
+  height: 100%;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pageEnter {
+    animation: none;
+  }
 }
 button:focus-visible,
 a:focus-visible {
@@ -232,7 +254,7 @@ header {
 .logo > span {
   height: 36px;
   width: 36px;
-  background: linear-gradient(140deg, #15bc92, #007b66);
+  background: transparent;
   border-radius: 11px;
   box-shadow: 0 4px 8px #00765f1a;
   color: white;

@@ -2,8 +2,6 @@ import { phoneEntries } from "../services/vcard";
 import { cleanQuery, matches } from "../services/search";
 import React, { useState, useEffect, useRef } from "react";
 import {
-  Sparkles,
-  FileSearch,
   Plus,
   Search,
   Star,
@@ -15,11 +13,10 @@ import {
   Paperclip,
   Send,
   MessagesSquare,
-  Zap,
-  X,
   FileText,
   Smartphone,
   RefreshCw,
+  X,
 } from "lucide-react";
 import { Account, WhatsAppStatus, MessageTemplate } from "../types";
 import { Modal } from "../components/ui/Modal";
@@ -76,7 +73,6 @@ export function InboxPage({
     [picked, remember] = useState<typeof directory>([]),
     [bookQuery, find] = useState(""),
     [bookError, bookNotice] = useState(""),
-    [tool, ask] = useState({ action: "", id: 0 }),
     [err, error] = useState(""),
     [refresh, bump] = useState(0);
   const [stars, star] = useState<string[]>([]);
@@ -226,7 +222,6 @@ export function InboxPage({
       (c) =>
         matches(q, c.name, c.phone, c.id.split("@")[0], c.last) &&
         (filter === "All" ||
-          filter === (c.mode || "Human") ||
           (filter === "Unread" && c.unread > 0) ||
           (filter === "Starred" && stars.includes(c.id)) ||
           (filter === "Pinned" && c.pinned)),
@@ -292,7 +287,7 @@ export function InboxPage({
             />
           </div>
           <div className="row gap-1 overflow-x-auto">
-            {["All", "Unread", "Starred", "Pinned", "Human", "Bot"].map((f) => (
+            {["All", "Unread", "Starred", "Pinned"].map((f) => (
               <button
                 className={"chatFilter " + (filter === f ? "current" : "")}
                 key={f}
@@ -329,11 +324,6 @@ export function InboxPage({
                     {day(c.at) === day(now()) ? time(c.at) : day(c.at)}
                   </small>
                 </div>
-                <div className="muted truncate text-xs mt-1">
-                  {c.mode === "Bot"
-                    ? "Bot queue"
-                    : "Assigned to " + user.full_name}
-                </div>
                 <div className="row mt-1">
                   <p className="truncate muted text-xs mr-auto">{c.last}</p>
                   {c.unread > 0 && <small className="unread">{c.unread}</small>}
@@ -365,12 +355,7 @@ export function InboxPage({
             </button>
             <Avatar name={active.name} />
             <div className="mr-auto truncate">
-              <b>{active.name}</b>{" "}
-              <small className="pill blue hidden lg:inline">
-                {active.mode === "Bot"
-                  ? "Bot queue"
-                  : "Handled by " + user.name}
-              </small>
+              <b>{active.name}</b>
               <p className="muted text-xs">
                 {active.phone ||
                   (active.id.endsWith("@c.us")
@@ -378,29 +363,6 @@ export function InboxPage({
                     : "WhatsApp")}
               </p>
             </div>
-            <button
-              className="botBtn"
-              title="Change handling label only. No automatic replies."
-              onClick={() =>
-                flag(active, { mode: active.mode === "Bot" ? "Human" : "Bot" })
-              }
-            >
-              {active.mode === "Bot" ? "Take over" : "Return to bot"}
-            </button>
-            <button
-              title="Ask AI for a draft"
-              className="assistBtn"
-              onClick={() => ask({ action: "reply", id: Date.now() })}
-            >
-              <Sparkles size={15} /> <span>Ask AI</span>
-            </button>
-            <button
-              className="assistBtn"
-              title="Conversation summary"
-              onClick={() => ask({ action: "summary", id: Date.now() })}
-            >
-              <FileSearch size={15} /> <span>Summary</span>
-            </button>
             <button
               className="icon"
               title="Pin chat"
@@ -424,7 +386,6 @@ export function InboxPage({
           <Conversation
             key={active.id}
             chat={active}
-            tool={tool}
             canTemplates={user.features.includes("templates")}
             sent={(m) => {
               setChats((rows) => [
@@ -547,12 +508,10 @@ export function InboxPage({
 
 function Conversation({
   chat,
-  tool,
   canTemplates,
   sent,
 }: {
   chat: Chat;
-  tool: { action: string; id: number };
   canTemplates: boolean;
   sent: (m: Message) => void;
 }) {
@@ -560,42 +519,13 @@ function Conversation({
     [value, type] = useState(""),
     [file, attach] = useState<File>(),
     [busy, wait] = useState(false),
-    [panel, toggle] = useState(innerWidth >= 1150 ? "quick" : ""),
+    [panel, toggle] = useState(""),
     [rows, templates] = useState<MessageTemplate[]>([]),
     [err, error] = useState("");
   const { notify } = useToast(),
     scroll = useRef<HTMLDivElement>(null),
     input = useRef<HTMLInputElement>(null),
     generation = useRef(0);
-  const [answer, respond] = useState(""),
-    [thinking, think] = useState(false),
-    [variation, vary] = useState(0);
-  const first = useRef(tool.id);
-  async function assist(action: string) {
-    if (thinking) return;
-    if (action === "polish" && !value.trim())
-      return notify("Write a draft first.", "info");
-    think(true);
-    try {
-      const r = await api.post<{ text: string }>("/whatsapp/assist", {
-        action,
-        chat: chat.id,
-        draft: action === "polish" ? value : "",
-      });
-      respond(r.text);
-      toggle("answer");
-    } catch (e: any) {
-      notify(e.message, "error");
-    } finally {
-      think(false);
-    }
-  }
-  useEffect(() => {
-    if (first.current !== tool.id) {
-      first.current = tool.id;
-      assist(tool.action);
-    }
-  }, [tool.id]);
   useEffect(() => {
     function refreshTemplates() {
       if (canTemplates)
@@ -707,96 +637,6 @@ function Conversation({
         ))}
       </div>
       <div className="compose">
-        {thinking && <p className="muted p-2">Preparing suggestion…</p>}
-        {panel === "answer" && (
-          <div className="replies">
-            <p className="whitespace-pre-wrap">{answer}</p>
-            <div className="row mt-2">
-              <button
-                onClick={() => {
-                  type(answer);
-                  toggle("");
-                }}
-              >
-                Use as draft
-              </button>
-              <button onClick={() => toggle("quick")}>Close</button>
-            </div>
-          </div>
-        )}
-        {panel === "quick" && (
-          <div className="replies">
-            <div className="row flex-wrap">
-              <b>✧ Reply assistant</b>
-              <span className="pill blue">{chat.mode || "Human"} mode</span>
-              <button onClick={() => assist("polish")}>✧ Polish draft</button>
-              <button className="ml-auto" onClick={() => vary((x) => x + 1)}>
-                ↻ More replies
-              </button>
-              <button title="Close" onClick={() => toggle("")}>
-                <X size={14} />
-              </button>
-            </div>
-            <div className="grid gap-2 md:grid-cols-3 mt-2">
-              {(variation % 2
-                ? [
-                    [
-                      "Direct",
-                      "Hi " +
-                        chat.name +
-                        ", I’ll confirm the details and get back to you.",
-                    ],
-                    [
-                      "Friendly",
-                      "Thanks for your patience! Is there anything else I can check for you? 😊",
-                    ],
-                    [
-                      "Action",
-                      "Could you share your order number so I can look it up?",
-                    ],
-                  ]
-                : [
-                    [
-                      "Direct",
-                      "Hi " +
-                        chat.name +
-                        "! Thank you for your message. I’m looking into this for you now. 👍",
-                    ],
-                    [
-                      "Friendly",
-                      "Hi! I’d be happy to help. Could you share a few more details? 😊",
-                    ],
-                    [
-                      "Action",
-                      "Would you prefer the details here on WhatsApp or a quick call? 📞",
-                    ],
-                  ]
-              ).map(([k, v]) => (
-                <section className="replyCard" key={k}>
-                  <strong>{k}</strong>
-                  <p>{v}</p>
-                  <div className="row justify-between">
-                    <button
-                      onClick={() => {
-                        type(v);
-                        toggle("");
-                      }}
-                    >
-                      ↖ Use text
-                    </button>
-                    <button
-                      className="miniSend"
-                      disabled={busy}
-                      onClick={() => send(v)}
-                    >
-                      ➤ Send
-                    </button>
-                  </div>
-                </section>
-              ))}
-            </div>
-          </div>
-        )}
         {panel === "templates" && (
           <div className="max-h-44 overflow-auto">
             {rows.map((t) => (
@@ -831,7 +671,6 @@ function Conversation({
         <div className="row">
           {(
             [
-              ["quick", "Quick replies", Zap],
               ["templates", "Templates", FileText],
               ["emoji", "Emoji", Smile],
             ] as const

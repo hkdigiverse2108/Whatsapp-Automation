@@ -39,7 +39,7 @@ export function WhatsAppPage({
     }
   }
   return (
-    <>
+    <div className="space-y-6">
       <div className="heading">
         <div>
           <h1>WhatsApp connection</h1>
@@ -50,70 +50,68 @@ export function WhatsAppPage({
           Refresh status
         </button>
       </div>
-      <div className="hk-card grid md:grid-cols-2 max-w-4xl mx-auto mt-12 overflow-hidden">
-        <div className="p-8 md:p-12">
+      <div className="hk-card grid md:grid-cols-2 overflow-hidden min-h-[380px]">
+        <div className="p-8 md:p-12 flex flex-col justify-center">
           <div className="symbol mb-6">
             <Smartphone />
           </div>
           <h1>{ready ? s?.name || "Device connected" : "Link your phone"}</h1>
           {ready ? (
-            <>
-              <p className="my-4">Connected · +{s?.number}</p>
-              {canInbox && (
-                <>
-                  <button
-                    className="hk-btn-primary"
-                    onClick={() => (location.hash = "inbox")}
-                  >
-                    Open inbox
-                  </button>
-                  <button
-                    className="hk-btn-secondary"
-                    onClick={() => {
-                      sessionStorage.setItem("phone-directory", "1");
-                      location.hash = "inbox";
-                    }}
-                  >
-                    Phone contacts
-                  </button>
-                </>
-              )}
-            </>
+            <p className="mt-3 text-sm muted">Connected · +{s?.number}</p>
           ) : (
-            <>
-              <ol className="steps">
-                {[
-                  "Open WhatsApp on your phone.",
-                  "Go to Linked devices in Settings or the menu.",
-                  "Tap Link a device and scan the QR code.",
-                ].map((v, i) => (
-                  <li key={v}>
-                    <b>{i + 1}</b>
-                    {v}
-                  </li>
-                ))}
-              </ol>
-              {!linking && (
+            <ol className="steps">
+              {[
+                "Open WhatsApp on your phone.",
+                "Go to Linked devices in Settings or the menu.",
+                "Tap Link a device and scan the QR code.",
+              ].map((v, i) => (
+                <li key={v}>
+                  <b>{i + 1}</b>
+                  {v}
+                </li>
+              ))}
+            </ol>
+          )}
+          <div className="flex flex-wrap items-center gap-2.5 mt-6">
+            {ready && canInbox && (
+              <>
                 <button
-                  disabled={busy}
                   className="hk-btn-primary"
-                  onClick={() => run("connect")}
+                  onClick={() => (location.hash = "inbox")}
                 >
-                  <QrCode size={16} />
-                  Get QR code
+                  Open inbox
                 </button>
-              )}
-            </>
-          )}
-          {(linking || ready || s?.state === "error") && (
-            <button
-              disabled={busy}
-              className="hk-btn-secondary m-2"
-              onClick={() => setConfirmDisconnect(true)}
-            >
-              {ready ? "Disconnect" : "Reset"}
-            </button>
-          )}
+                <button
+                  className="hk-btn-secondary"
+                  onClick={() => {
+                    sessionStorage.setItem("phone-directory", "1");
+                    location.hash = "inbox";
+                  }}
+                >
+                  Phone contacts
+                </button>
+              </>
+            )}
+            {!ready && !linking && (
+              <button
+                disabled={busy}
+                className="hk-btn-primary"
+                onClick={() => run("connect")}
+              >
+                <QrCode size={16} />
+                Get QR code
+              </button>
+            )}
+            {(linking || ready || s?.state === "error") && (
+              <button
+                disabled={busy}
+                className="hk-btn-secondary"
+                onClick={() => setConfirmDisconnect(true)}
+              >
+                {ready ? "Disconnect" : "Reset"}
+              </button>
+            )}
+          </div>
         </div>
         <div className="wall flex flex-col items-center justify-center p-7 text-center min-h-72">
           {s?.qr ? (
@@ -198,6 +196,6 @@ export function WhatsAppPage({
         danger
         loading={busy}
       />
-    </>
+    </div>
   );
 }

@@ -72,34 +72,34 @@ export const ReportsPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {err && <p role="alert">{err}</p>}
-      <div className="hk-card p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-semibold">Reports & Export Center</h2>
-            <p className="text-xs text-slate-500">
-              Prepared or opened messages are never represented as sent.
-              Delivered/read status is never fabricated.
-            </p>
-          </div>
-          <div className="flex gap-2">
-            <a href={exportUrl("xlsx")} className="hk-btn-primary">
-              <Download className="w-4 h-4" />
-              Export Excel
-            </a>
-            <a href={exportUrl("csv")} className="hk-btn-secondary">
-              <Download className="w-4 h-4" />
-              Export CSV
-            </a>
-          </div>
+      <div className="heading">
+        <div>
+          <h1>Reports &amp; Export Center</h1>
+          <p>
+            Prepared or opened messages are never represented as sent.
+            Delivered/read status is never fabricated.
+          </p>
         </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 pt-2">
+        <div className="flex flex-wrap gap-2">
+          <a href={exportUrl("xlsx")} className="hk-btn-primary">
+            <Download className="w-4 h-4" />
+            Export Excel
+          </a>
+          <a href={exportUrl("csv")} className="hk-btn-secondary">
+            <Download className="w-4 h-4" />
+            Export CSV
+          </a>
+        </div>
+      </div>
+      {err && <p role="alert">{err}</p>}
+      <div className="hk-card p-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
           <div className="relative">
-            <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
+            <Search className="absolute top-3 left-3 muted" size={15} />
             <input
+              type="search"
               className="hk-input pl-9"
-              placeholder="Search contact / phone..."
+              placeholder="Search contact / phone…"
               value={search}
               onChange={(e) => {
                 setSearch(cleanQuery(e.target.value));

@@ -7,10 +7,12 @@ import {
   Archive,
   CalendarClock,
   Copy,
+  Filter,
   Megaphone,
   Pause,
   Play,
   Plus,
+  Search,
   Trash2,
 } from "lucide-react";
 import { api } from "../services/api";
@@ -42,6 +44,7 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
 }) => {
   const { notify } = useToast();
   const [q, query] = useState(""),
+    [statusFilter, setStatusFilter] = useState(""),
     [issues, setIssues] = useState<{ phone: string; reason: string }[]>([]),
     [planError, planNotice] = useState(""),
     [limit, setLimit] = useState(5000),
@@ -204,8 +207,11 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
   const visibleContacts = contacts.filter((c) =>
     matches(contactSearch, c.name, c.phone, c.company, c.email),
   );
-  const visibleCampaigns = campaigns.filter((c) =>
-    matches(q, c.name, c.client_name, c.campaign_type, c.status),
+  const campaignStatuses = ["active", "draft", "paused", "completed"];
+  const visibleCampaigns = campaigns.filter(
+    (c) =>
+      (!statusFilter || c.status === statusFilter) &&
+      matches(q, c.name, c.client_name, c.campaign_type, c.status),
   );
   const recipient = contacts.find((c) =>
     audienceMode === "group"
@@ -327,13 +333,61 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
         </button>
       </div>
 
-      <input
-        type="search"
-        placeholder="Search campaigns by name, client, type or status…"
-        value={q}
-        onChange={(e) => query(cleanQuery(e.target.value))}
-        className="hk-input max-w-lg"
-      />
+      <div className="hk-card p-4">
+        <div className="row flex-wrap">
+          <div className="relative flex-1 min-w-[200px]">
+            <Search className="absolute top-3 left-3 muted" size={15} />
+            <input
+              type="search"
+              placeholder="Search campaigns by name, client, type or status…"
+              value={q}
+              onChange={(e) => query(cleanQuery(e.target.value))}
+              className="hk-input pl-9"
+            />
+          </div>
+          <div className="row muted">
+            <Filter size={16} />
+            <Select
+              className="w-auto min-w-[150px]"
+              value={statusFilter}
+              onChange={setStatusFilter}
+              options={[
+                { value: "", label: "All statuses" },
+                ...campaignStatuses.map((s) => ({
+                  value: s,
+                  label: s.charAt(0).toUpperCase() + s.slice(1),
+                })),
+              ]}
+            />
+          </div>
+        </div>
+        <div className="row quick flex-wrap">
+          <button
+            type="button"
+            className={"pill " + (!statusFilter ? "active" : "")}
+            onClick={() => {
+              setStatusFilter("");
+              query("");
+            }}
+          >
+            All ({campaigns.length})
+          </button>
+          {campaignStatuses.map((s) => (
+            <button
+              type="button"
+              key={s}
+              className={"pill " + (statusFilter === s ? "active" : "")}
+              onClick={() => setStatusFilter(statusFilter === s ? "" : s)}
+            >
+              {s.charAt(0).toUpperCase() + s.slice(1)}{" "}
+              <b>{campaigns.filter((c) => c.status === s).length}</b>
+            </button>
+          ))}
+          <small className="muted ml-auto">
+            {visibleCampaigns.length} of {campaigns.length} campaigns
+          </small>
+        </div>
+      </div>
       {!features.includes("contacts") && (
         <p className="muted">Contact access is required to create campaigns.</p>
       )}

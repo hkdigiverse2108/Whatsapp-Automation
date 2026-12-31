@@ -1,8 +1,8 @@
 import { cleanQuery, matches } from "../services/search";
 import React, { useState, useEffect } from "react";
+import logoMark from "../assets/logo-mark.png";
 import {
   LayoutDashboard,
-  MessageSquareText,
   MessagesSquare,
   Users,
   Smartphone,
@@ -23,7 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { Account, PageId, WhatsAppStatus } from "../types";
-import { Modal } from "../components/ui/Modal";
+import { ConfirmDialog, Modal } from "../components/ui/Modal";
 import { api } from "../services/api";
 const groups: [string, [PageId, string, typeof Users][]][] = [
   [
@@ -63,7 +63,11 @@ export function Logo({ name = "HK Connect" }: { name?: string }) {
   return (
     <div className="logo">
       <span>
-        <MessageSquareText size={22} />
+        <img
+          src={logoMark}
+          alt={name}
+          className="w-9 h-9 object-contain"
+        />
       </span>
       <b className="truncate">{name}</b>
     </div>
@@ -108,6 +112,7 @@ export function AppLayout({
     [q, setQ] = useState(""),
     [hits, setHits] = useState<any[]>([]);
   const [notice, message] = useState("");
+  const [confirmLogout, setConfirmLogout] = useState(false);
   const can = (id: PageId) =>
     id === "help" ||
     (id === "team" ? user.role === "super_admin" : user.features.includes(id));
@@ -273,7 +278,11 @@ export function AppLayout({
               <Avatar name={user.full_name} />
             )}
           </button>
-          <button className="icon" title="Sign out" onClick={onLogout}>
+          <button
+            className="icon"
+            title="Sign out"
+            onClick={() => setConfirmLogout(true)}
+          >
             <LogOut size={18} />
           </button>
         </header>
@@ -325,6 +334,18 @@ export function AppLayout({
           </button>
         ))}
       </Modal>
+      <ConfirmDialog
+        open={confirmLogout}
+        onClose={() => setConfirmLogout(false)}
+        onConfirm={() => {
+          setConfirmLogout(false);
+          onLogout();
+        }}
+        title="Sign out"
+        description="Are you sure you want to sign out of your workspace?"
+        confirmLabel="Sign out"
+        danger
+      />
     </div>
   );
 }

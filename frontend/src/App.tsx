@@ -290,7 +290,7 @@ const AppInner: React.FC = () => {
         (page === "team"
           ? authUser.role === "super_admin"
           : authUser.features.includes(page)) ? (
-          <React.Fragment key={authUser.id + "-" + authUser.revision}>
+          <div key={authUser.id + "-" + authUser.revision + "-" + page} className="pageEnter">
             {page === "team" && authUser.role === "super_admin" && <TeamPage />}
             {page === "inbox" && (
               <InboxPage user={authUser} status={waStatus} />
@@ -333,7 +333,7 @@ const AppInner: React.FC = () => {
               <SettingsPage onSettingsChanged={loadBootstrap} />
             )}
             {page === "help" && <HelpPage />}
-          </React.Fragment>
+          </div>
         ) : (
           <p>Choose an available feature.</p>
         )}

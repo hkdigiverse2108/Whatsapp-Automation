@@ -1,7 +1,7 @@
 import { useLive } from "../services/live";
 import { cleanQuery, matches } from "../services/search";
 import { Avatar } from "../layouts/AppLayout";
-import { MessageSquare, Folder, UserPlus } from "lucide-react";
+import { MessageSquare, Folder, Smartphone, UserPlus } from "lucide-react";
 import React, { useCallback, useEffect, useState } from "react";
 import { Select } from "../components/ui/Select";
 import {
@@ -71,7 +71,7 @@ export const ContactsPage: React.FC<ContactsPageProps> = () => {
   const [groupFilter, setGroupFilter] = useState<string>("all");
   const [groups, setGroups] = useState<ContactGroup[]>([]);
   const [history, setHistory] = useState<any[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   // Modals
   const [importOpen, setImportOpen] = useState(false);
@@ -83,6 +83,81 @@ export const ContactsPage: React.FC<ContactsPageProps> = () => {
     null,
   );
   const [importing, setImporting] = useState(false);
+
+  // WhatsApp contacts modal
+  const [waOpen, setWaOpen] = useState(false);
+  const [waLoading, setWaLoading] = useState(false);
+  const [waSaving, setWaSaving] = useState(false);
+  const [waContacts, setWaContacts] = useState<
+    { id: string; name: string; phone: string }[]
+  >([]);
+  const [waQuery, setWaQuery] = useState("");
+  const [waSelected, setWaSelected] = useState<Set<string>>(new Set());
+  const [waGroupId, setWaGroupId] = useState("");
+  const [waConsent, setWaConsent] = useState<"opted_in" | "pending">(
+    "opted_in",
+  );
+
+  const openWaContacts = async () => {
+    setWaOpen(true);
+    setWaQuery("");
+    setWaSelected(new Set());
+    setWaGroupId("");
+    setWaLoading(true);
+    try {
+      const list = await api.get<{ id: string; name: string; phone: string }[]>(
+        "/whatsapp/contacts",
+      );
+      const seen = new Set<string>();
+      const clean = list.filter((c) => {
+        const p = (c.phone || "").trim();
+        if (!p || seen.has(p)) return false;
+        seen.add(p);
+        return true;
+      });
+      setWaContacts(clean);
+    } catch (e: any) {
+      setWaContacts([]);
+      notify(e.message || "Could not load WhatsApp contacts.", "error");
+    } finally {
+      setWaLoading(false);
+    }
+  };
+
+  const visibleWaContacts = waContacts.filter((c) =>
+    matches(waQuery, c.name, c.phone),
+  );
+  const allVisibleWaSelected =
+    visibleWaContacts.length > 0 &&
+    visibleWaContacts.every((c) => waSelected.has(c.phone));
+
+  const submitWaContacts = async () => {
+    const picked = waContacts.filter((c) => waSelected.has(c.phone));
+    if (!picked.length || waSaving) return;
+    setWaSaving(true);
+    try {
+      const res = await api.post<{
+        added: number;
+        duplicates: number;
+      }>("/contacts/whatsapp-import", {
+        contacts: picked.map((c) => ({ name: c.name, phone: c.phone })),
+        group_id: waGroupId ? Number(waGroupId) : null,
+        consent_status: waConsent,
+        consent_source: "WhatsApp directory",
+      });
+      notify(
+        `Added ${res.added} contact${res.added === 1 ? "" : "s"}${res.duplicates ? ` (${res.duplicates} already existed)` : ""}.`,
+        "success",
+      );
+      setWaOpen(false);
+      fetchAux();
+      fetchContacts();
+    } catch (e: any) {
+      notify(e.message, "error");
+    } finally {
+      setWaSaving(false);
+    }
+  };
 
   const [editModal, setEditModal] = useState<{
     open: boolean;
@@ -437,6 +512,14 @@ export const ContactsPage: React.FC<ContactsPageProps> = () => {
           </button>
           <button
             type="button"
+            onClick={openWaContacts}
+            className="hk-btn-secondary"
+          >
+            <Smartphone className="w-4 h-4" />
+            Add from WhatsApp
+          </button>
+          <button
+            type="button"
             onClick={() => openAddContact()}
             className="hk-btn-primary"
           >
@@ -533,9 +616,9 @@ export const ContactsPage: React.FC<ContactsPageProps> = () => {
         <div className="hk-card overflow-hidden">
           <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex flex-wrap gap-3">
             <div className="relative flex-1 min-w-[200px]">
-              <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
+              <Search className="absolute top-3 left-3 muted" size={15} />
               <input
-                type="text"
+                type="search"
                 placeholder="Search by name, phone, email or tag…"
                 value={search}
                 onChange={(e) => {
@@ -577,7 +660,11 @@ export const ContactsPage: React.FC<ContactsPageProps> = () => {
             />
           </div>
 
-          {contacts.length === 0 && !loading ? (
+          {contacts.length === 0 && loading ? (
+            <div className="p-8 text-center text-sm muted">
+              Loading contacts…
+            </div>
+          ) : contacts.length === 0 ? (
             <EmptyState
               icon={FileSpreadsheet}
               title="No contacts found"
@@ -1308,6 +1395,140 @@ export const ContactsPage: React.FC<ContactsPageProps> = () => {
         confirmLabel="Remove"
         danger
       />
+
+      <Modal
+        open={waOpen}
+        onClose={() => setWaOpen(false)}
+        title={`Add contacts from WhatsApp${waContacts.length ? ` · ${waContacts.length}` : ""}`}
+        maxWidth="max-w-2xl"
+      >
+        <div className="space-y-4">
+          <div className="relative">
+            <Search className="absolute top-3 left-3 muted" size={15} />
+            <input
+              type="search"
+              className="hk-input pl-9"
+              placeholder="Search WhatsApp contacts by name or phone…"
+              value={waQuery}
+              onChange={(e) => setWaQuery(cleanQuery(e.target.value))}
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <label className="inline-flex items-center gap-2 cursor-pointer font-medium">
+              <input
+                type="checkbox"
+                checked={allVisibleWaSelected}
+                disabled={!visibleWaContacts.length}
+                onChange={(e) => {
+                  const next = new Set(waSelected);
+                  if (e.target.checked) {
+                    visibleWaContacts.forEach((c) => next.add(c.phone));
+                  } else {
+                    visibleWaContacts.forEach((c) => next.delete(c.phone));
+                  }
+                  setWaSelected(next);
+                }}
+              />
+              <span>
+                {allVisibleWaSelected ? "Deselect all" : "Select all"} (
+                {visibleWaContacts.length})
+              </span>
+            </label>
+            <span className="muted">{waSelected.size} selected</span>
+          </div>
+
+          <div className="border border-slate-200 dark:border-slate-800 rounded-xl max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+            {waLoading ? (
+              <p className="p-6 text-center text-sm muted">
+                Loading WhatsApp contacts…
+              </p>
+            ) : !visibleWaContacts.length ? (
+              <p className="p-6 text-center text-sm muted">
+                {waContacts.length
+                  ? "No matching WhatsApp contacts."
+                  : "No WhatsApp contacts found. Make sure WhatsApp is connected."}
+              </p>
+            ) : (
+              visibleWaContacts.map((c) => {
+                const checked = waSelected.has(c.phone);
+                return (
+                  <label
+                    key={c.phone}
+                    className="flex items-center gap-3 px-3.5 py-2.5 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(e) => {
+                        const next = new Set(waSelected);
+                        if (e.target.checked) next.add(c.phone);
+                        else next.delete(c.phone);
+                        setWaSelected(next);
+                      }}
+                    />
+                    <Avatar name={c.name || c.phone} />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-medium truncate">
+                        {c.name || c.phone}
+                      </div>
+                      <div className="text-xs muted truncate">{c.phone}</div>
+                    </div>
+                  </label>
+                );
+              })
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="hk-label">Add to group (optional)</label>
+              <Select
+                value={waGroupId}
+                onChange={setWaGroupId}
+                options={[
+                  { value: "", label: "No group" },
+                  ...groups.map((g) => ({
+                    value: String(g.id),
+                    label: g.name,
+                  })),
+                ]}
+              />
+            </div>
+            <div>
+              <label className="hk-label">Consent status</label>
+              <Select
+                value={waConsent}
+                onChange={(v) => setWaConsent(v as "opted_in" | "pending")}
+                options={[
+                  { value: "opted_in", label: "Opted In" },
+                  { value: "pending", label: "Pending" },
+                ]}
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              className="hk-btn-secondary"
+              onClick={() => setWaOpen(false)}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={!waSelected.size || waSaving}
+              onClick={submitWaContacts}
+              className="hk-btn-primary"
+            >
+              {waSaving
+                ? "Adding…"
+                : `Add selected (${waSelected.size})`}
+            </button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 };

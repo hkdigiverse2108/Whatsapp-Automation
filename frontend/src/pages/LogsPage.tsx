@@ -1,6 +1,6 @@
 import { cleanQuery, matches } from "../services/search";
 import React, { useCallback, useEffect, useState } from "react";
-import { Activity, RefreshCw } from "lucide-react";
+import { Activity, Filter, RefreshCw, Search } from "lucide-react";
 import { api, formatDateTime } from "../services/api";
 import { EmptyState } from "../components/ui/EmptyState";
 import { Select } from "../components/ui/Select";
@@ -50,17 +50,25 @@ export const LogsPage: React.FC<{ refreshTick: number }> = ({
       <div className="heading">
         <div>
           <h1>Activity log</h1>
-          <input
-            className="hk-input my-3"
-            placeholder="Search activity…"
-            value={q}
-            onChange={(e) => query(cleanQuery(e.target.value))}
-          />
           <p>Review workspace changes, imports and message outcomes.</p>
         </div>
+        <button type="button" onClick={load} className="hk-btn-secondary">
+          <RefreshCw className="w-4 h-4" />
+          Refresh
+        </button>
       </div>
-      <div className="hk-card p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-2">
+      <div className="hk-card p-4">
+        <div className="row flex-wrap">
+          <div className="relative flex-1 min-w-[200px]">
+            <Search className="absolute top-3 left-3 muted" size={15} />
+            <input
+              type="search"
+              className="hk-input pl-9"
+              placeholder="Search activity…"
+              value={q}
+              onChange={(e) => query(cleanQuery(e.target.value))}
+            />
+          </div>
           <Select
             className="w-auto min-w-[160px]"
             value={category}
@@ -70,6 +78,7 @@ export const LogsPage: React.FC<{ refreshTick: number }> = ({
               { value: "import", label: "Imports" },
               { value: "campaign", label: "Campaigns" },
               { value: "batch", label: "Batches" },
+              { value: "template", label: "Templates" },
               { value: "message", label: "Messages" },
               { value: "consent", label: "Consent / Opt-out" },
               { value: "whatsapp", label: "WhatsApp Session" },
@@ -77,23 +86,48 @@ export const LogsPage: React.FC<{ refreshTick: number }> = ({
               { value: "settings", label: "Settings" },
             ]}
           />
-          <Select
-            className="w-auto min-w-[140px]"
-            value={severity}
-            onChange={setSeverity}
-            options={[
-              { value: "all", label: "All Severities" },
-              { value: "info", label: "Info" },
-              { value: "success", label: "Success" },
-              { value: "warning", label: "Warning" },
-              { value: "error", label: "Error" },
-            ]}
-          />
+          <div className="row muted">
+            <Filter size={16} />
+            <Select
+              className="w-auto min-w-[140px]"
+              value={severity}
+              onChange={setSeverity}
+              options={[
+                { value: "all", label: "All Severities" },
+                { value: "info", label: "Info" },
+                { value: "success", label: "Success" },
+                { value: "warning", label: "Warning" },
+                { value: "error", label: "Error" },
+              ]}
+            />
+          </div>
         </div>
-        <button type="button" onClick={load} className="hk-btn-secondary">
-          <RefreshCw className="w-4 h-4" />
-          Refresh
-        </button>
+        <div className="row quick flex-wrap">
+          <button
+            type="button"
+            className={"pill " + (severity === "all" && category === "all" ? "active" : "")}
+            onClick={() => {
+              setSeverity("all");
+              setCategory("all");
+              query("");
+            }}
+          >
+            All
+          </button>
+          {["info", "success", "warning", "error"].map((s) => (
+            <button
+              type="button"
+              key={s}
+              className={"pill " + (severity === s ? "active" : "")}
+              onClick={() => setSeverity(severity === s ? "all" : s)}
+            >
+              {s.charAt(0).toUpperCase() + s.slice(1)}
+            </button>
+          ))}
+          <small className="muted ml-auto">
+            {logs.length} {logs.length === 1 ? "entry" : "entries"}
+          </small>
+        </div>
       </div>
 
       <div className="hk-card overflow-hidden">

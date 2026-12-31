@@ -239,7 +239,7 @@ export function TemplatesPage() {
               key={c}
               className={
                 "pill " +
-                (cat === c || state === c ? "active" : colors[c] || "")
+                (cat === c || state === c ? "active" : "")
               }
               onClick={() => {
                 if (categories.includes(c)) category(c === cat ? "" : c);

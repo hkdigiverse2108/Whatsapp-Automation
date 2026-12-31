@@ -1,6 +1,15 @@
 import { useLive } from "../services/live";
 import { useEffect, useState } from "react";
-import { Plus, Users, Upload, ArrowLeft, ChevronRight } from "lucide-react";
+import {
+  Plus,
+  Users,
+  Upload,
+  ArrowLeft,
+  ChevronRight,
+  Search,
+  Filter,
+} from "lucide-react";
+import { Select } from "../components/ui/Select";
 import { Account } from "../types";
 import { api, formatDateTime as date } from "../services/api";
 import { cleanQuery, matches } from "../services/search";
@@ -327,8 +336,11 @@ export function TeamPage() {
     reader.onload = () => profile(String(reader.result));
     reader.readAsDataURL(file);
   }
-  const visible = rows.filter((x) =>
-    matches(q, x.name, x.full_name, x.email, x.mobile_number, x.account_status),
+  const [statusFilter, setStatusFilter] = useState("");
+  const visible = rows.filter(
+    (x) =>
+      (!statusFilter || x.account_status === statusFilter) &&
+      matches(q, x.name, x.full_name, x.email, x.mobile_number, x.account_status),
   );
   const url = "/admin/users/" + id;
   return (
@@ -346,13 +358,59 @@ export function TeamPage() {
           Add sub-admin
         </button>
       </div>
-      <input
-        className="hk-input max-w-md"
-        type="search"
-        value={q}
-        onChange={(e) => query(cleanQuery(e.target.value))}
-        placeholder="Search name, email, mobile or status…"
-      />
+      <div className="hk-card p-4">
+        <div className="row flex-wrap">
+          <div className="relative flex-1 min-w-[200px]">
+            <Search className="absolute top-3 left-3 muted" size={15} />
+            <input
+              className="hk-input pl-9"
+              type="search"
+              value={q}
+              onChange={(e) => query(cleanQuery(e.target.value))}
+              placeholder="Search name, email, mobile or status…"
+            />
+          </div>
+          <div className="row muted">
+            <Filter size={16} />
+            <Select
+              className="w-auto min-w-[150px]"
+              value={statusFilter}
+              onChange={setStatusFilter}
+              options={[
+                { value: "", label: "All statuses" },
+                { value: "active", label: "Active" },
+                { value: "suspended", label: "Suspended" },
+              ]}
+            />
+          </div>
+        </div>
+        <div className="row quick flex-wrap">
+          <button
+            type="button"
+            className={"pill " + (!statusFilter ? "active" : "")}
+            onClick={() => {
+              setStatusFilter("");
+              query("");
+            }}
+          >
+            All ({rows.length})
+          </button>
+          {["active", "suspended"].map((s) => (
+            <button
+              type="button"
+              key={s}
+              className={"pill " + (statusFilter === s ? "active" : "")}
+              onClick={() => setStatusFilter(statusFilter === s ? "" : s)}
+            >
+              {s.charAt(0).toUpperCase() + s.slice(1)}{" "}
+              <b>{rows.filter((x) => x.account_status === s).length}</b>
+            </button>
+          ))}
+          <small className="muted ml-auto">
+            {visible.length} of {rows.length} accounts
+          </small>
+        </div>
+      </div>
       <div className="hk-card">
         {visible.map((x) => (
           <div className="teamRow" key={x.id}>
@@ -474,6 +532,23 @@ export function TeamPage() {
             onSubmit={(e) => {
               e.preventDefault();
               const d = Object.fromEntries(new FormData(e.currentTarget));
+              if (!id) {
+                const email = String(d.email || "").trim().toLowerCase();
+                if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+                  notify("Enter a valid email address.", "error");
+                  return;
+                }
+                const mobile = String(d.mobile_number || "").trim();
+                if (!/^\d{10}$/.test(mobile)) {
+                  notify(
+                    "Enter a valid 10-digit mobile number without country code.",
+                    "error",
+                  );
+                  return;
+                }
+                d.email = email;
+                d.mobile_number = mobile;
+              }
               save(() =>
                 id
                   ? api.put(url + "/password", d)
@@ -546,6 +621,9 @@ export function TeamPage() {
                       type="email"
                       name="email"
                       className="hk-input mt-1"
+                      placeholder="name@company.com"
+                      pattern="[^\s@]+@[^\s@]+\.[^\s@]{2,}"
+                      title="Enter a valid email address"
                       autoComplete="off"
                       required
                     />
@@ -554,10 +632,18 @@ export function TeamPage() {
                     Mobile number
                     <input
                       type="tel"
+                      inputMode="numeric"
                       className="hk-input mt-1"
-                      placeholder="Mobile with country code"
+                      placeholder="10-digit mobile number"
                       name="mobile_number"
-                      maxLength={35}
+                      maxLength={10}
+                      pattern="\d{10}"
+                      title="Enter a 10-digit mobile number without country code"
+                      onInput={(e) => {
+                        e.currentTarget.value = e.currentTarget.value
+                          .replace(/\D/g, "")
+                          .slice(0, 10);
+                      }}
                       required
                     />
                   </label>

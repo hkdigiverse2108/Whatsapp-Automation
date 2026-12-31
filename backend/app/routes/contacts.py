@@ -1,4 +1,5 @@
 import io, csv, json, re
+from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Form, UploadFile, Response
 from pydantic import BaseModel, Field
 import openpyxl
@@ -355,6 +356,42 @@ def bulk(db, rows, group=None, manual=False):
 class Numbers(BaseModel):
     text: str = Field(max_length=250000)
     source: str = Field(max_length=200)
+
+
+class WhatsappContactItem(BaseModel):
+    name: str = Field(default="", max_length=120)
+    phone: str = Field(max_length=40)
+
+
+class WhatsappImport(BaseModel):
+    contacts: list[WhatsappContactItem] = Field(min_length=1, max_length=10000)
+    group_id: int | None = None
+    consent_status: Literal["opted_in", "pending"] = "opted_in"
+    consent_source: str = Field(default="WhatsApp directory", max_length=200)
+
+
+@router.post("/contacts/whatsapp-import")
+def whatsapp_import(d: WhatsappImport, db: Workspace = DB):
+    if d.group_id is not None:
+        db.one("groups", d.group_id)
+    source = d.consent_source.strip() or "WhatsApp directory"
+    with db.atomic():
+        ids, bad, n, dup, _ = bulk(
+            db,
+            [
+                dict(
+                    name=c.name.strip(),
+                    phone=c.phone.strip(),
+                    consent_status=d.consent_status,
+                    consent_source=source,
+                )
+                for c in d.contacts
+            ],
+            group=d.group_id,
+            manual=True,
+        )
+        db.log("import", "whatsapp", f"Added {n} contacts from WhatsApp ({dup} duplicates)")
+    return dict(ids=ids, issues=bad, added=n, duplicates=dup)
 
 
 @router.post("/contacts/numbers")
