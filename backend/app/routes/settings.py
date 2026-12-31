@@ -19,6 +19,8 @@ class Prefs(BaseModel):
     default_country_code: str = Field(pattern=r"^\+[1-9]\d{0,2}$")
     default_daily_limit: int = Field(ge=1, le=5000)
     overall_daily_limit: int = Field(ge=1, le=50000)
+    overall_weekly_limit: int = Field(default=3000, ge=1, le=200000)
+    overall_monthly_limit: int = Field(default=10000, ge=1, le=1000000)
     timezone: str
     theme: Literal["light", "dark"]
     auto_local_backup: bool = False
@@ -83,6 +85,10 @@ def save(d: Prefs, db: Workspace = DB):
     check(
         d.default_daily_limit <= d.overall_daily_limit,
         "Default batch size exceeds overall limit.",
+    )
+    check(
+        d.overall_daily_limit <= d.overall_weekly_limit <= d.overall_monthly_limit,
+        "Workload limits must satisfy Daily ≤ Weekly ≤ Monthly.",
     )
     payload = d.model_dump()
     if db.user.get("role") == "super_admin":

@@ -1,5 +1,6 @@
 import io, csv, json, re
 from typing import Literal
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Form, UploadFile, Response
 from pydantic import BaseModel, Field
 import openpyxl
@@ -69,6 +70,17 @@ def clean(db, values, blocked=None):
         v["phone"], v.get("country_code"), db.prefs["default_country_code"]
     )
     check(phone, err)
+    email = (v.get("email") or "").strip().lower()
+    if email:
+        check(
+            ".." not in email
+            and re.fullmatch(
+                r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.[a-zA-Z]{2,}",
+                email,
+            ),
+            "Enter a valid email address.",
+        )
+    v["email"] = email
     status = normalize_consent_status(v["consent_status"])
     if blocked is None:
         blocked = {phone} if db.one("blocked", {"phone": phone}, False) else set()
@@ -465,6 +477,90 @@ def upload(
             ),
         )
         db.log("import", "upload", f"{n} contacts imported", import_id=key)
+        return result
+
+
+class GoogleSheetPreviewRequest(BaseModel):
+    url: str = Field(min_length=10, max_length=1000)
+
+
+class GoogleSheetImportRequest(BaseModel):
+    url: str = Field(min_length=10, max_length=1000)
+    column_mapping: dict[str, str]
+    group_name: str = ""
+
+
+def fetch_google_sheet_csv(url: str) -> bytes:
+    m = re.search(r"/spreadsheets/d/([a-zA-Z0-9_-]+)", url.strip())
+    check(m, "Enter a valid Google Sheets URL (https://docs.google.com/spreadsheets/d/...).")
+    sheet_id = m.group(1)
+    gid_match = re.search(r"[?&#]gid=(\d+)", url)
+    export_url = f"https://docs.google.com/spreadsheets/d/{sheet_id}/export?format=csv"
+    if gid_match:
+        export_url += f"&gid={gid_match.group(1)}"
+    try:
+        r = httpx.get(export_url, follow_redirects=True, timeout=15)
+    except httpx.HTTPError:
+        raise HTTPException(502, "Could not reach Google Sheets. Check your internet connection.")
+    ctype = (r.headers.get("content-type") or "").lower()
+    check(
+        r.is_success and "text/html" not in ctype and not r.content.lstrip().startswith(b"<"),
+        "Could not access this Google Sheet. Set sharing to 'Anyone with the link can view' and try again.",
+    )
+    check(len(r.content) <= 10 * 1024 * 1024, "Google Sheet exceeds 10 MB limit.")
+    return r.content
+
+
+@router.post("/contacts/google-sheet/preview")
+def google_sheet_preview(d: GoogleSheetPreviewRequest, db: Workspace = DB):
+    raw = fetch_google_sheet_csv(d.url)
+    return preview_upload(raw, "google_sheet.csv")
+
+
+@router.post("/contacts/google-sheet/import")
+def google_sheet_import(d: GoogleSheetImportRequest, db: Workspace = DB):
+    raw = fetch_google_sheet_csv(d.url)
+    headers, rows = read_spreadsheet_rows(raw, "google_sheet.csv")
+    m = d.column_mapping
+    check(
+        isinstance(m, dict)
+        and m.get("phone") in headers
+        and all(isinstance(v, str) for v in m.values()),
+        "Map the phone column.",
+    )
+    name = d.group_name.strip()
+    with db.atomic():
+        group = (
+            (
+                db.one("groups", dict(key=name.casefold()), False)
+                or new_group(db, GroupCreate(name=name))
+            )
+            if name
+            else {}
+        )
+        data = [{k: r.get(m.get(k), "") or "" for k in STANDARD_FIELDS} for r in rows]
+        _, bad, n, dup, eligible = bulk(db, data, group.get("id"))
+        key = uid()
+        db.many("rejected", [dict(import_id=key, **x) for x in bad])
+        result = db.insert(
+            "imports",
+            dict(
+                id=key,
+                import_id=key,
+                filename="Google Sheet",
+                total_rows=len(rows),
+                valid_contacts=n,
+                eligible_contacts=eligible,
+                invalid_contacts=len(bad),
+                duplicate_contacts=dup,
+                excluded_contacts=n - eligible,
+                rejected_file=str(key) if bad else None,
+                group_id=group.get("id"),
+                group_name=name,
+                imported_at=stamp(),
+            ),
+        )
+        db.log("import", "google_sheet", f"{n} contacts imported from Google Sheet", import_id=key)
         return result
 
 

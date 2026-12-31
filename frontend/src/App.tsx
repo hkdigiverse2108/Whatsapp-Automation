@@ -16,7 +16,6 @@ import { TemplatesPage } from "./pages/TemplatesPage";
 import { LogsPage } from "./pages/LogsPage";
 import { ReportsPage } from "./pages/ReportsPage";
 import { SettingsPage } from "./pages/SettingsPage";
-import { HelpPage } from "./pages/HelpPage";
 import { AuthPage } from "./pages/AuthPage";
 import { TeamPage } from "./pages/TeamPage";
 import { InboxPage } from "./pages/InboxPage";
@@ -260,7 +259,6 @@ const AppInner: React.FC = () => {
   ) => {
     if (
       authUser &&
-      target !== "help" &&
       target !== "team" &&
       !authUser.features.includes(target)
     ) {
@@ -328,8 +326,7 @@ const AppInner: React.FC = () => {
           </div>
         }
       >
-        {page === "help" ||
-        (page === "team"
+        {(page === "team"
           ? authUser.role === "super_admin"
           : authUser.features.includes(page)) ? (
           <div key={authUser.id + "-" + authUser.revision + "-" + page} className="pageEnter">
@@ -377,7 +374,6 @@ const AppInner: React.FC = () => {
                 isSuperAdmin={authUser.role === "super_admin"}
               />
             )}
-            {page === "help" && <HelpPage />}
           </div>
         ) : (
           <p>Choose an available feature.</p>

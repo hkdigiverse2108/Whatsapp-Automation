@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, EmailStr
 from app.config import settings
 from app.database import Workspace, FEATURES, col, check, uid, stamp, search
 from app.routes.auth import strong, public, revoke, require_super_admin
+from app.routes.templates import seed_default_templates
 from app.utils.phone import normalize_phone
 
 router = APIRouter(prefix="/admin", dependencies=[Depends(require_super_admin)])
@@ -72,6 +73,7 @@ def add(d, role):
         version=1,
     )
     col("users").insert_one(u)
+    seed_default_templates(u["workspace_uuid"])
     return public(u)
 
 

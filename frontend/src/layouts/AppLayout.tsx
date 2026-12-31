@@ -12,7 +12,6 @@ import {
   ChartColumn,
   Activity,
   Settings,
-  LifeBuoy,
   UsersRound,
   Search,
   PanelLeft,
@@ -55,7 +54,6 @@ const groups: [string, [PageId, string, typeof Users][]][] = [
     [
       ["team", "Team", UsersRound],
       ["settings", "Settings", Settings],
-      ["help", "Help center", LifeBuoy],
     ],
   ],
 ];
@@ -122,8 +120,7 @@ export function AppLayout({
   const [notice, message] = useState("");
   const [confirmLogout, setConfirmLogout] = useState(false);
   const can = (id: PageId) =>
-    id === "help" ||
-    (id === "team" ? user.role === "super_admin" : user.features.includes(id));
+    id === "team" ? user.role === "super_admin" : user.features.includes(id);
   const admin = user.role === "super_admin",
     nav = groups.flatMap((g) => g[1]).filter((x) => can(x[0]));
   const page = nav.find((x) => x[0] === activePage);

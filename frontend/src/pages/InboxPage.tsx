@@ -23,6 +23,7 @@ import { Modal } from "../components/ui/Modal";
 import { Avatar } from "../layouts/AppLayout";
 import { api } from "../services/api";
 import { useToast } from "../components/ui/Toast";
+import { validatePhone } from "../services/validation";
 import { templateText } from "../services/templates";
 type Chat = {
   id: string;
@@ -41,6 +42,7 @@ type Message = {
   out: boolean;
   at: number;
   ack: number;
+  media?: { mime: string; data: string };
 };
 const now = () => Math.floor(Date.now() / 1000);
 const time = (t: number) =>
@@ -428,7 +430,13 @@ export function InboxPage({
           className="row"
           onSubmit={(e) => {
             e.preventDefault();
-            start(String(new FormData(e.currentTarget).get("phone")), "");
+            const raw = String(new FormData(e.currentTarget).get("phone") || "");
+            const res = validatePhone(raw, "+91");
+            if (!res.valid) {
+              notify(res.error || "Enter a valid mobile number.", "error");
+              return;
+            }
+            start(res.value, "");
           }}
         >
           <input
@@ -521,7 +529,18 @@ function Conversation({
     [busy, wait] = useState(false),
     [panel, toggle] = useState(""),
     [rows, templates] = useState<MessageTemplate[]>([]),
-    [err, error] = useState("");
+    [err, error] = useState(""),
+    [previewImg, setPreviewImg] = useState<string | null>(null),
+    [attachPreview, setAttachPreview] = useState<string | null>(null);
+  useEffect(() => {
+    if (!file || !file.type.startsWith("image/")) {
+      setAttachPreview(null);
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    setAttachPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
   const { notify } = useToast(),
     scroll = useRef<HTMLDivElement>(null),
     input = useRef<HTMLInputElement>(null),
@@ -615,7 +634,18 @@ function Conversation({
               <small className="dateTag">{day(m.at)}</small>
             )}
             <div className={"message " + (m.out ? "out" : "")}>
-              {m.body}
+              {m.media && (
+                <img
+                  src={`data:${m.media.mime};base64,${m.media.data}`}
+                  alt="WhatsApp image"
+                  className="rounded-xl max-w-[240px] max-h-60 object-contain mb-1.5 cursor-pointer hover:opacity-95 transition"
+                  onClick={() =>
+                    setPreviewImg(`data:${m.media!.mime};base64,${m.media!.data}`)
+                  }
+                />
+              )}
+              {(!m.media || (m.body && m.body !== "[image]" && m.body !== "[sticker]")) &&
+                m.body}
               <small>
                 {time(m.at)}
                 {m.out &&
@@ -658,8 +688,19 @@ function Conversation({
           </div>
         )}
         {file && (
-          <button className="row p-2" onClick={() => attach(undefined)}>
-            {file.name}
+          <button
+            className="row p-2 gap-2"
+            onClick={() => attach(undefined)}
+            title="Remove attachment"
+          >
+            {attachPreview && (
+              <img
+                src={attachPreview}
+                alt={file.name}
+                className="w-9 h-9 rounded-lg object-cover border border-slate-200 dark:border-slate-700"
+              />
+            )}
+            <span className="truncate max-w-[220px]">{file.name}</span>
             <X size={15} />
           </button>
         )}
@@ -734,6 +775,22 @@ function Conversation({
           </button>
         </div>
       </div>
+      <Modal
+        open={Boolean(previewImg)}
+        onClose={() => setPreviewImg(null)}
+        title="Image preview"
+        maxWidth="max-w-3xl"
+      >
+        {previewImg && (
+          <div className="flex justify-center">
+            <img
+              src={previewImg}
+              alt="WhatsApp attachment preview"
+              className="max-h-[75vh] max-w-full rounded-xl object-contain"
+            />
+          </div>
+        )}
+      </Modal>
     </>
   );
 }

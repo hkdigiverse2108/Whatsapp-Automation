@@ -6,24 +6,35 @@ import { Select } from "../components/ui/Select";
 import { DatePicker } from "../components/ui/DatePicker";
 import {
   Archive,
+  CalendarDays,
   CalendarClock,
+  ChevronLeft,
+  ChevronRight,
   Copy,
+  FileText,
   Filter,
+  List,
   Megaphone,
+  Paperclip,
   Pause,
+  Pencil,
   Play,
   Plus,
   Search,
+  Send,
   Trash2,
+  X,
 } from "lucide-react";
 import { api } from "../services/api";
 import {
+  BatchSummary,
   Campaign,
   Contact,
   ContactGroup,
   MessageTemplate,
   PageId,
 } from "../types";
+import { validatePhone } from "../services/validation";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { ConfirmDialog, Modal } from "../components/ui/Modal";
 import { EmptyState } from "../components/ui/EmptyState";
@@ -32,7 +43,10 @@ import { useToast } from "../components/ui/Toast";
 interface CampaignsPageProps {
   features: string[];
 
-  onNavigate: (page: PageId, opts?: { campaignId?: number }) => void;
+  onNavigate: (
+    page: PageId,
+    opts?: { campaignId?: number; batchId?: number },
+  ) => void;
 }
 
 const PRESET_LIMITS = [20, 40, 50, 100];
@@ -46,6 +60,15 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
   const { notify } = useToast();
   const [q, query] = useState(""),
     [statusFilter, setStatusFilter] = useState(""),
+    [viewMode, setViewMode] = useState<"list" | "calendar">("list"),
+    [calMonth, setCalMonth] = useState(() => {
+      const d = new Date();
+      return new Date(d.getFullYear(), d.getMonth(), 1);
+    }),
+    [calBatches, setCalBatches] = useState<BatchSummary[]>([]),
+    [testPhone, setTestPhone] = useState(""),
+    [testSending, setTestSending] = useState(false),
+    [mediaUploading, setMediaUploading] = useState(false),
     [issues, setIssues] = useState<{ phone: string; reason: string }[]>([]),
     [planError, planNotice] = useState(""),
     [limit, setLimit] = useState(5000),
@@ -77,6 +100,110 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
   const [wizardOpen, setWizardOpen] = useState(false);
   const [step, setStep] = useState(1);
   const [deleteTarget, setDeleteTarget] = useState<Campaign | null>(null);
+  const [editTarget, setEditTarget] = useState<Campaign | null>(null);
+  const [editSaving, setEditSaving] = useState(false);
+  const [editForm, setEditForm] = useState({
+    name: "",
+    client_name: "",
+    campaign_type: "Customer Follow-up",
+    description: "",
+    message_body: "",
+    include_opt_out: false,
+    opt_out_text: "Reply STOP to opt out of future messages.",
+    send_mode: "manual" as "manual" | "auto",
+    media_id: null as number | null,
+    media_filename: "",
+    media_mime: "",
+  });
+
+  const openEditCampaign = (c: any) => {
+    const v = c.message_version || {};
+    setEditForm({
+      name: c.name || "",
+      client_name: c.client_name || "",
+      campaign_type: c.campaign_type || "Customer Follow-up",
+      description: c.description || "",
+      message_body: v.body || "",
+      include_opt_out: Boolean(v.include_opt_out),
+      opt_out_text:
+        v.opt_out_text || "Reply STOP to opt out of future messages.",
+      send_mode: c.send_mode === "auto" ? "auto" : "manual",
+      media_id: v.media_id ?? null,
+      media_filename: v.media_filename || "",
+      media_mime: v.media_mime || "",
+    });
+    setEditTarget(c);
+  };
+
+  const uploadMedia = async (
+    file: File,
+    onDone: (m: { id: number; filename: string; mime: string }) => void,
+  ) => {
+    setMediaUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await api.post<{ id: number; filename: string; mime: string }>(
+        "/campaigns/media",
+        fd,
+      );
+      onDone(res);
+      notify(`Attached ${res.filename}`, "success");
+    } catch (err: any) {
+      notify(err.message || "Failed to upload media", "error");
+    } finally {
+      setMediaUploading(false);
+    }
+  };
+
+  const sendTestMessage = async (body: string, mediaId: number | null) => {
+    const pRes = validatePhone(testPhone, "+91");
+    if (!pRes.valid) {
+      notify(pRes.error || "Enter a valid mobile number.", "error");
+      return;
+    }
+    if (!body.trim() && !mediaId) {
+      notify("Enter a message or attach media first.", "warning");
+      return;
+    }
+    setTestSending(true);
+    try {
+      await api.post("/campaigns/test-send", {
+        phone: pRes.value,
+        message_body: body,
+        media_id: mediaId,
+      });
+      notify(`Test message sent to ${pRes.value}.`, "success");
+    } catch (err: any) {
+      notify(err.message || "Failed to send test message", "error");
+    } finally {
+      setTestSending(false);
+    }
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editTarget || editSaving) return;
+    if (!editForm.name.trim()) {
+      notify("Campaign name is required.", "warning");
+      return;
+    }
+    if (!editForm.message_body.trim()) {
+      notify("Message body is required.", "warning");
+      return;
+    }
+    setEditSaving(true);
+    try {
+      await api.put(`/campaigns/${editTarget.id}`, editForm);
+      notify("Campaign updated (pending messages refreshed).", "success");
+      setEditTarget(null);
+      loadData();
+    } catch (err: any) {
+      notify(err.message || "Failed to update campaign", "error");
+    } finally {
+      setEditSaving(false);
+    }
+  };
   const [batchPreview, setBatchPreview] = useState<{
     total_batches: number;
     calendar_days: number;
@@ -98,11 +225,15 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
 
     daily_limit: 70,
     skip_weekends: false,
+    send_mode: "manual" as "manual" | "auto",
+    media_id: null as number | null,
+    media_filename: "",
+    media_mime: "",
   });
 
   const loadData = useCallback(async () => {
     try {
-      const [c, g, t, ct] = await Promise.all([
+      const [c, g, t, ct, bRes] = await Promise.all([
         api.get<Campaign[]>(`/campaigns`),
         features.includes("contacts") ? api.get<ContactGroup[]>(`/groups`) : [],
         features.includes("templates")
@@ -111,11 +242,15 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
         features.includes("contacts")
           ? api.get<Contact[]>("/contacts/audience")
           : [],
+        api
+          .get<{ items: BatchSummary[] }>(`/batches`)
+          .catch(() => ({ items: [] })),
       ]);
       setCampaigns(c);
       setGroups(g);
       setTemplates(t.filter((item) => item.status === "Ready"));
       setContacts(ct);
+      setCalBatches(bRes.items);
     } catch (err: any) {
       notify(err.message || "Failed to load campaigns", "error");
     }
@@ -315,23 +450,47 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
             Choose an audience, personalize a message and plan daily batches.
           </p>
         </div>
-        <button
-          type="button"
-          disabled={!features.includes("contacts")}
-          onClick={() => {
-            setStep(1);
-            setWizardOpen(true);
-            setForm((prev) => ({
-              ...prev,
-              group_id:
-                prev.group_id || (groups[0] ? String(groups[0].id) : ""),
-            }));
-          }}
-          className="hk-btn-primary"
-        >
-          <Plus className="w-4 h-4" />
-          New Campaign Wizard
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 p-1">
+            {(
+              [
+                ["list", "List", List],
+                ["calendar", "Calendar", CalendarDays],
+              ] as const
+            ).map(([mode, label, Icon]) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => setViewMode(mode)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                  viewMode === mode
+                    ? "bg-[#075E54] text-white shadow-sm"
+                    : "text-slate-600 dark:text-slate-300"
+                }`}
+              >
+                <Icon size={14} />
+                {label}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            disabled={!features.includes("contacts")}
+            onClick={() => {
+              setStep(1);
+              setWizardOpen(true);
+              setForm((prev) => ({
+                ...prev,
+                group_id:
+                  prev.group_id || (groups[0] ? String(groups[0].id) : ""),
+              }));
+            }}
+            className="hk-btn-primary"
+          >
+            <Plus className="w-4 h-4" />
+            New Campaign Wizard
+          </button>
+        </div>
       </div>
 
       <div className="hk-card p-4">
@@ -395,7 +554,117 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
       {campaigns.length > 0 && !visibleCampaigns.length && (
         <p>No matching campaigns.</p>
       )}
-      {campaigns.length === 0 ? (
+      {viewMode === "calendar" ? (
+        (() => {
+          const y = calMonth.getFullYear();
+          const m = calMonth.getMonth();
+          const firstDay = new Date(y, m, 1).getDay();
+          const daysInMonth = new Date(y, m + 1, 0).getDate();
+          const todayStr = new Date().toISOString().slice(0, 10);
+          const cells: (number | null)[] = [
+            ...Array(firstDay).fill(null),
+            ...Array.from({ length: daysInMonth }, (_, i) => i + 1),
+          ];
+          while (cells.length % 7 !== 0) cells.push(null);
+          return (
+            <div className="hk-card p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-semibold">
+                  {calMonth.toLocaleString("en-US", {
+                    month: "long",
+                    year: "numeric",
+                  })}
+                </h2>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    className="hk-btn-secondary px-2.5 py-1.5"
+                    onClick={() => setCalMonth(new Date(y, m - 1, 1))}
+                  >
+                    <ChevronLeft size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    className="hk-btn-secondary px-3 py-1.5 text-xs"
+                    onClick={() => {
+                      const d = new Date();
+                      setCalMonth(new Date(d.getFullYear(), d.getMonth(), 1));
+                    }}
+                  >
+                    Today
+                  </button>
+                  <button
+                    type="button"
+                    className="hk-btn-secondary px-2.5 py-1.5"
+                    onClick={() => setCalMonth(new Date(y, m + 1, 1))}
+                  >
+                    <ChevronRight size={16} />
+                  </button>
+                </div>
+              </div>
+              <div className="grid grid-cols-7 gap-2 text-center text-xs font-semibold text-slate-500">
+                {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
+                  <div key={d} className="py-1">
+                    {d}
+                  </div>
+                ))}
+              </div>
+              <div className="grid grid-cols-7 gap-2">
+                {cells.map((dayNum, idx) => {
+                  if (!dayNum) {
+                    return (
+                      <div
+                        key={`empty-${idx}`}
+                        className="min-h-[86px] rounded-xl bg-slate-50/50 dark:bg-slate-900/30"
+                      />
+                    );
+                  }
+                  const iso = `${y}-${String(m + 1).padStart(2, "0")}-${String(dayNum).padStart(2, "0")}`;
+                  const dayBatches = calBatches.filter(
+                    (b) => b.planned_date === iso,
+                  );
+                  const isToday = iso === todayStr;
+                  return (
+                    <div
+                      key={iso}
+                      className={`min-h-[86px] rounded-xl border p-2 flex flex-col gap-1 ${
+                        isToday
+                          ? "border-[#128C7E] bg-emerald-50/50 dark:bg-emerald-950/20"
+                          : "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/40"
+                      }`}
+                    >
+                      <span
+                        className={`text-xs font-semibold ${isToday ? "text-[#075E54] dark:text-[#25D366]" : "text-slate-600 dark:text-slate-400"}`}
+                      >
+                        {dayNum}
+                      </span>
+                      <div className="space-y-1 overflow-y-auto max-h-16">
+                        {dayBatches.map((b) => (
+                          <button
+                            key={b.id}
+                            type="button"
+                            onClick={() =>
+                              features.includes("batches") &&
+                              onNavigate("batches", {
+                                campaignId: b.campaign_id,
+                                batchId: b.id,
+                              })
+                            }
+                            className="w-full text-left px-1.5 py-0.5 rounded bg-[#075E54]/10 dark:bg-[#128C7E]/25 text-[#075E54] dark:text-[#25D366] text-[10px] font-medium truncate hover:opacity-80"
+                            title={`${b.campaign_name} · Day ${b.day_number} (${b.total_contacts} contacts)`}
+                          >
+                            {b.campaign_name} · D{b.day_number}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })()
+      ) : campaigns.length === 0 ? (
         <div className="hk-card">
           <EmptyState
             icon={Megaphone}
@@ -518,6 +787,14 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
                       <Play className="w-4 h-4" />
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => openEditCampaign(c)}
+                    className="p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300"
+                    title="Edit"
+                  >
+                    <Pencil className="w-4 h-4" />
+                  </button>
                   <button
                     type="button"
                     onClick={() =>
@@ -994,12 +1271,94 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
               Include opt-out instruction (recommended for promotional updates)
             </label>
 
+            <div className="space-y-2">
+              <label className="hk-label">
+                Media Attachment (Image, Video MP4, or PDF — optional, max 5 MB)
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="hk-btn-secondary cursor-pointer text-xs">
+                  <Paperclip size={14} />
+                  {mediaUploading ? "Uploading…" : "Attach Image / Video / PDF"}
+                  <input
+                    hidden
+                    type="file"
+                    accept="image/jpeg,image/png,video/mp4,application/pdf"
+                    disabled={mediaUploading}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = "";
+                      if (f) {
+                        void uploadMedia(f, (res) =>
+                          setForm((prev) => ({
+                            ...prev,
+                            media_id: res.id,
+                            media_filename: res.filename,
+                            media_mime: res.mime,
+                          })),
+                        );
+                      }
+                    }}
+                  />
+                </label>
+                {form.media_filename && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                    <FileText size={13} />
+                    {form.media_filename}
+                    <button
+                      type="button"
+                      className="hover:text-red-500"
+                      onClick={() =>
+                        setForm((prev) => ({
+                          ...prev,
+                          media_id: null,
+                          media_filename: "",
+                          media_mime: "",
+                        }))
+                      }
+                    >
+                      <X size={13} />
+                    </button>
+                  </span>
+                )}
+              </div>
+            </div>
+
             <div className="rounded-xl bg-[#e7f8ee] dark:bg-[#0f2c27] p-3.5 border border-[#25D366]/30">
               <div className="text-[11px] font-semibold uppercase tracking-wide text-[#075E54] dark:text-[#25D366] mb-1">
                 Live preview{" "}
                 {recipient ? "· " + (recipient.name || recipient.phone) : ""}
               </div>
+              {form.media_filename && (
+                <div className="text-xs font-medium text-[#075E54] dark:text-[#25D366] mb-1">
+                  📎 {form.media_filename}
+                </div>
+              )}
               <p className="text-sm whitespace-pre-wrap">{renderedPreview}</p>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 space-y-2">
+              <label className="hk-label mb-0">
+                Send Test Message to My Number
+              </label>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  className="hk-input flex-1 min-w-[180px] font-mono text-sm"
+                  placeholder="Enter your WhatsApp number (e.g. +919876543210)"
+                  value={testPhone}
+                  onChange={(e) => setTestPhone(e.target.value)}
+                />
+                <button
+                  type="button"
+                  disabled={testSending}
+                  onClick={() =>
+                    void sendTestMessage(renderedPreview, form.media_id)
+                  }
+                  className="hk-btn-secondary text-xs"
+                >
+                  <Send size={14} />
+                  {testSending ? "Sending…" : "Send Test"}
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -1055,6 +1414,40 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
               Skip weekends (Saturday & Sunday) when assigning planned execution
               dates
             </label>
+
+            <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-4 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-sm font-semibold">Sending Mode</div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400">
+                    {form.send_mode === "auto"
+                      ? "Auto: sends messages one by one automatically when batch starts."
+                      : "Manual: review each contact and click Send this message."}
+                  </div>
+                </div>
+                <div className="inline-flex rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 p-1">
+                  {(
+                    [
+                      ["manual", "Manual"],
+                      ["auto", "Auto"],
+                    ] as const
+                  ).map(([mode, label]) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => setForm({ ...form, send_mode: mode })}
+                      className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${
+                        form.send_mode === mode
+                          ? "bg-[#075E54] text-white shadow-sm"
+                          : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
 
             {planError && (
               <p role="alert" className="text-red-500">
@@ -1250,6 +1643,157 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
             </div>
           )}
         </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(editTarget)}
+        onClose={() => setEditTarget(null)}
+        title={`Edit Campaign${editTarget ? ` — ${editTarget.name}` : ""}`}
+        subtitle="Changes apply to campaign details, sending mode, and all pending messages."
+        maxWidth="max-w-2xl"
+      >
+        <form onSubmit={handleSaveEdit} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="hk-label">Campaign Name *</label>
+              <input
+                required
+                className="hk-input"
+                value={editForm.name}
+                onChange={(e) =>
+                  setEditForm({ ...editForm, name: e.target.value })
+                }
+              />
+            </div>
+            <div>
+              <label className="hk-label">Client Name</label>
+              <input
+                className="hk-input"
+                value={editForm.client_name}
+                onChange={(e) =>
+                  setEditForm({ ...editForm, client_name: e.target.value })
+                }
+                placeholder="Optional client name"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="hk-label">Campaign Type</label>
+              <Select
+                value={editForm.campaign_type}
+                onChange={(val) =>
+                  setEditForm({ ...editForm, campaign_type: val })
+                }
+                options={[
+                  "Customer Follow-up",
+                  "Service Update",
+                  "Appointment Reminder",
+                  "Order Update",
+                  "Product Launch",
+                  "Welcome",
+                  "Promotional",
+                ].map((t) => ({ value: t, label: t }))}
+              />
+            </div>
+            <div>
+              <label className="hk-label">Sending Mode</label>
+              <div className="inline-flex w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 p-1">
+                {(
+                  [
+                    ["manual", "Manual"],
+                    ["auto", "Auto"],
+                  ] as const
+                ).map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() =>
+                      setEditForm({ ...editForm, send_mode: mode })
+                    }
+                    className={`flex-1 py-1.5 rounded-lg text-xs font-semibold transition ${
+                      editForm.send_mode === mode
+                        ? "bg-[#075E54] text-white shadow-sm"
+                        : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <label className="hk-label">Description</label>
+            <textarea
+              rows={2}
+              className="hk-input"
+              value={editForm.description}
+              onChange={(e) =>
+                setEditForm({ ...editForm, description: e.target.value })
+              }
+            />
+          </div>
+
+          <div>
+            <label className="hk-label">Message Body *</label>
+            <textarea
+              required
+              rows={4}
+              className="hk-input font-sans"
+              value={editForm.message_body}
+              onChange={(e) =>
+                setEditForm({ ...editForm, message_body: e.target.value })
+              }
+              placeholder="Write your WhatsApp message… Supports {{name}}, {{phone}}, {{company}}, {{city}}"
+            />
+          </div>
+
+          <div className="space-y-2">
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={editForm.include_opt_out}
+                onChange={(e) =>
+                  setEditForm({
+                    ...editForm,
+                    include_opt_out: e.target.checked,
+                  })
+                }
+              />
+              Include opt-out line at the end of pending messages
+            </label>
+            {editForm.include_opt_out && (
+              <input
+                className="hk-input text-xs"
+                value={editForm.opt_out_text}
+                onChange={(e) =>
+                  setEditForm({ ...editForm, opt_out_text: e.target.value })
+                }
+              />
+            )}
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setEditTarget(null)}
+              className="hk-btn-secondary"
+              disabled={editSaving}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="hk-btn-primary"
+              disabled={editSaving}
+            >
+              {editSaving ? "Saving…" : "Save Changes"}
+            </button>
+          </div>
+        </form>
       </Modal>
 
       <ConfirmDialog

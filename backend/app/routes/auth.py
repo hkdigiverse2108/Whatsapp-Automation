@@ -314,6 +314,7 @@ def validate_change_passwords(u, d: ChangeRequest):
 @router.post("/change-password/request")
 def request_change_password(d: ChangeRequest, request: Request):
     u = current(request)
+    check(u["role"] == "super_admin", "Contact admin to change password.", 403)
     throttle("change:" + u["email"], 600, 6)
     validate_change_passwords(u, d)
     throttle("mail:" + u["email"], 60, 2)
@@ -343,6 +344,7 @@ def request_change_password(d: ChangeRequest, request: Request):
 @router.post("/change-password")
 def change(d: Change, request: Request):
     u = current(request)
+    check(u["role"] == "super_admin", "Contact admin to change password.", 403)
     throttle("change:" + u["email"], 600, 6)
     new_hash = validate_change_passwords(u, d)
     otp_id = f"pwd:{u['id']}"

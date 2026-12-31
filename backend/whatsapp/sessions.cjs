@@ -125,6 +125,30 @@ const msg = (m) => ({
   at: m.timestamp,
   ack: m.ack,
 });
+const mediaCache = new Map();
+function cacheMedia(id, media) {
+  if (!media?.data || !media.mimetype?.startsWith("image/") || media.data.length >= 3000000)
+    return null;
+  const item = { mime: media.mimetype, data: media.data };
+  if (mediaCache.size >= 200) {
+    const oldest = mediaCache.keys().next().value;
+    if (oldest) mediaCache.delete(oldest);
+  }
+  mediaCache.set(id, item);
+  return item;
+}
+async function msgWithMedia(m) {
+  const base = msg(m);
+  if (!m.hasMedia || (m.type !== "image" && m.type !== "sticker")) return base;
+  const cached = mediaCache.get(base.id);
+  if (cached) return { ...base, media: cached };
+  try {
+    const raw = await m.downloadMedia();
+    const item = cacheMedia(base.id, raw);
+    if (item) return { ...base, media: item };
+  } catch {}
+  return base;
+}
 async function run(key, action, data = {}) {
   if (!/^ws_[a-f0-9]{16}$/.test(key)) throw Error("workspace");
   const e = states.get(key);
@@ -216,18 +240,31 @@ async function run(key, action, data = {}) {
       ...(data.file ? { caption: data.text } : {}),
     });
     if (!result || result.ack === -1) throw Error("send");
+    const sentMedia =
+      data.file && data.mime?.startsWith("image/")
+        ? cacheMedia(result.id._serialized, {
+            mimetype: data.mime,
+            data: data.file,
+          })
+        : null;
     if (!result.ack && c.getMessageById) {
       for (let i = 0; i < 4; i++) {
         await new Promise((r) => setTimeout(r, 500));
         const receipt = await c.getMessageById(result.id._serialized);
-        if (receipt?.ack) return msg(receipt);
+        if (receipt?.ack) {
+          const out = msg(receipt);
+          return sentMedia ? { ...out, media: sentMedia } : out;
+        }
       }
     }
-    return msg(result);
+    const out = msg(result);
+    return sentMedia ? { ...out, media: sentMedia } : out;
   }
   const chat = await c.getChatById(id);
-  if (action === "messages")
-    return (await chat.fetchMessages({ limit: 100 })).map(msg);
+  if (action === "messages") {
+    const list = await chat.fetchMessages({ limit: 100 });
+    return Promise.all(list.map(msgWithMedia));
+  }
   if (action === "seen") return { ok: await chat.sendSeen() };
   if (action === "pin")
     return { pinned: data.pinned ? await chat.pin() : await chat.unpin() };

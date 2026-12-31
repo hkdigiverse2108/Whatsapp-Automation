@@ -1,11 +1,61 @@
+import json
+from pathlib import Path
 from fastapi import APIRouter, Depends
-from app.database import Workspace, get_db, check, search as match, stamp
+from app.database import Workspace, col, get_db, check, search as match, stamp, uid
 from app.schemas import TemplateCreate, TemplateUpdate
 from app.utils.security import extract_template_variables
 from app.services.cache import cache_del, cache_get, cache_set
 
 router = APIRouter(prefix="/api/templates")
 DB = Depends(get_db)
+DEFAULT_TEMPLATES_FILE = Path(__file__).resolve().parents[1] / "data" / "HK_Connect_Templates.json"
+
+
+def seed_default_templates(ws_uuid: str) -> int:
+    """Seed default templates from HK_Connect_Templates.json for a new user workspace."""
+    if not DEFAULT_TEMPLATES_FILE.exists():
+        return 0
+    if col("templates").count_documents({"ws": ws_uuid}, limit=1):
+        return 0
+    raw = json.loads(DEFAULT_TEMPLATES_FILE.read_text(encoding="utf-8"))
+    if not isinstance(raw, list) or not raw:
+        return 0
+    now_iso = stamp()
+    docs = []
+    for item in raw:
+        header = str(item.get("header") or "").strip()
+        body = str(item.get("message") or item.get("body") or "").strip()
+        footer = str(item.get("footer") or "").strip()
+        name = str(item.get("template_name") or item.get("name") or "").strip()
+        if not name or not body:
+            continue
+        docs.append(
+            dict(
+                id=uid(),
+                ws=ws_uuid,
+                name=name[:120],
+                category=str(item.get("category") or "Utility")[:80],
+                language=str(item.get("language") or "EN")[:16],
+                status=str(item.get("status") or "Ready"),
+                header=header[:100],
+                body=body[:4096],
+                footer=footer[:100],
+                link=str(item.get("link_url") or item.get("link") or ""),
+                link_label=str(item.get("link_label") or ""),
+                include_opt_out=bool(item.get("include_opt_out", False)),
+                opt_out_text=str(
+                    item.get("opt_out_text")
+                    or "Reply STOP to opt out of future messages."
+                )[:350],
+                variables_used=extract_template_variables(header + body + footer),
+                created_at=now_iso,
+                updated_at=now_iso,
+            )
+        )
+    if docs:
+        col("templates").insert_many(docs)
+        cache_del(ws_uuid, "templates")
+    return len(docs)
 
 
 def save(db, d, key=None):

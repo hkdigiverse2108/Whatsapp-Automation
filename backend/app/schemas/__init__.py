@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Literal
 from pydantic import BaseModel, Field
 
 
@@ -85,15 +86,38 @@ class CampaignCreate(BaseModel):
     start_date: str | None = None
     daily_limit: int = Field(default=70, ge=1, le=5000)
     skip_weekends: bool = False
+    send_mode: Literal["manual", "auto"] = "manual"
     message_body: str
     template_id: int | None = None
     template_name: str = "Custom Message"
     include_opt_out: bool = False
     opt_out_text: str = "Reply STOP to opt out of future messages."
+    media_id: int | None = None
     media_filename: str | None = None
+    media_mime: str | None = None
     group_id: int | None = None
     contact_ids: list[int] | None = Field(None, max_length=50000)
     expected_count: int | None = Field(None, ge=1, le=50000)
+
+
+class CampaignUpdate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    client_name: str = Field("", max_length=150)
+    description: str = Field("", max_length=2000)
+    campaign_type: str = Field("Follow-up", max_length=80)
+    message_body: str = Field(min_length=1, max_length=4096)
+    include_opt_out: bool = False
+    opt_out_text: str = "Reply STOP to opt out of future messages."
+    send_mode: Literal["manual", "auto"] = "manual"
+    media_id: int | None = None
+    media_filename: str | None = None
+    media_mime: str | None = None
+
+
+class TestSendRequest(BaseModel):
+    phone: str = Field(min_length=5, max_length=35)
+    message_body: str = Field(default="", max_length=4096)
+    media_id: int | None = None
 
 
 class BatchPlanPreviewRequest(BaseModel):

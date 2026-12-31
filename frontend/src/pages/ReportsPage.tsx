@@ -93,6 +93,77 @@ export const ReportsPage: React.FC = () => {
         </div>
       </div>
       {err && <p role="alert">{err}</p>}
+
+      {campaigns.length > 0 && (
+        <div className="hk-card overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-semibold">
+                Campaign-wise Performance Report
+              </h2>
+              <p className="text-xs text-slate-500">
+                Delivery, failure, and completion breakdown across all
+                campaigns.
+              </p>
+            </div>
+            <span className="text-xs text-slate-500">
+              {campaigns.length} campaigns
+            </span>
+          </div>
+          <div className="overflow-x-auto max-h-64 overflow-y-auto">
+            <table className="w-full text-sm">
+              <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-900 text-xs uppercase text-slate-500">
+                <tr>
+                  <th className="text-left px-4 py-2.5">Campaign</th>
+                  <th className="text-left px-4 py-2.5">Status</th>
+                  <th className="text-right px-4 py-2.5">Eligible</th>
+                  <th className="text-right px-4 py-2.5">Sent</th>
+                  <th className="text-right px-4 py-2.5">Failed</th>
+                  <th className="text-right px-4 py-2.5">Pending</th>
+                  <th className="text-right px-4 py-2.5">Opt-out</th>
+                  <th className="text-right px-4 py-2.5">Success %</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {campaigns.map((c) => {
+                  const rate = c.eligible_contacts
+                    ? Math.round((c.confirmed_sent / c.eligible_contacts) * 100)
+                    : 0;
+                  return (
+                    <tr
+                      key={c.id}
+                      className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                    >
+                      <td className="px-4 py-2.5 font-medium">{c.name}</td>
+                      <td className="px-4 py-2.5">
+                        <StatusBadge status={c.status} />
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-mono">
+                        {c.eligible_contacts}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-mono text-emerald-600">
+                        {c.confirmed_sent}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-mono text-red-500">
+                        {c.failed}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-mono text-slate-500">
+                        {c.pending_contacts}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-mono text-amber-600">
+                        {c.opted_out}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-mono font-semibold">
+                        {rate}%
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
       <div className="hk-card p-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
           <div className="relative">

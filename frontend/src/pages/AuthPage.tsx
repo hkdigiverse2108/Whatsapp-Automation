@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ArrowRight, Eye, EyeOff, LockKeyhole } from "lucide-react";
 import { api } from "../services/api";
+import { validateEmail } from "../services/validation";
 import { Logo } from "../layouts/AppLayout";
 export function AuthPage({ onLogin }: { onLogin: () => Promise<void> }) {
   const [challenge, next] = useState(""),
@@ -36,11 +37,16 @@ export function AuthPage({ onLogin }: { onLogin: () => Promise<void> }) {
                 await api.post("/auth/verify", { challenge, code: data.code });
                 await onLogin();
               } else {
+                const emailRes = validateEmail(String(data.email || ""), true);
+                if (!emailRes.valid) {
+                  error(emailRes.error || "Enter a valid email address.");
+                  return;
+                }
                 const r = await api.post<{ challenge: string }>(
                   "/auth/login",
-                  data,
+                  { ...data, email: emailRes.value },
                 );
-                address(String(data.email));
+                address(emailRes.value);
                 next(r.challenge);
                 toggle(false);
               }

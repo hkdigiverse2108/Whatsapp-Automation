@@ -19,6 +19,11 @@ import {
   Upload,
 } from "lucide-react";
 import { api, downloadUrl, formatDateTime } from "../services/api";
+import {
+  validateCountryCode,
+  validateEmail,
+  validatePhone,
+} from "../services/validation";
 import { Contact, ContactGroup } from "../types";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { ConfirmDialog, Modal } from "../components/ui/Modal";
@@ -76,6 +81,9 @@ export const ContactsPage: React.FC<ContactsPageProps> = () => {
 
   // Modals
   const [importOpen, setImportOpen] = useState(false);
+  const [importSource, setImportSource] = useState<"file" | "gsheet">("file");
+  const [gsheetUrl, setGsheetUrl] = useState("");
+  const [gsheetFetching, setGsheetFetching] = useState(false);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<UploadPreview | null>(null);
   const [mapping, setMapping] = useState<Record<string, string>>({});
@@ -167,6 +175,11 @@ export const ContactsPage: React.FC<ContactsPageProps> = () => {
     open: false,
     contact: null,
   });
+  const [formErrors, setFormErrors] = useState<{
+    phone?: string;
+    country_code?: string;
+    email?: string;
+  }>({});
   const [country, cc] = useState("+91");
   useEffect(() => {
     api
@@ -232,11 +245,6 @@ export const ContactsPage: React.FC<ContactsPageProps> = () => {
           `/contacts?${qs}`,
         );
         if (request !== seq.current) return;
-        if (!background) choose([]);
-        else
-          choose((ids) =>
-            ids.filter((id) => res.items.some((c) => c.id === id)),
-          );
         setContacts(res.items);
         if (!res.items.length && page > 1) setPage(page - 1);
         setTotal(res.total);
@@ -293,20 +301,52 @@ export const ContactsPage: React.FC<ContactsPageProps> = () => {
     }
   };
 
+  const handleGoogleSheetPreview = async () => {
+    if (!gsheetUrl.trim()) {
+      notify("Paste a Google Sheets URL first.", "warning");
+      return;
+    }
+    setGsheetFetching(true);
+    try {
+      const p = await api.post<UploadPreview>("/contacts/google-sheet/preview", {
+        url: gsheetUrl.trim(),
+      });
+      setPreview(p);
+      setMapping(p.suggested_mapping || {});
+      setImportSummary(null);
+      notify(`Loaded ${p.total_rows} rows from Google Sheet.`, "success");
+    } catch (err: any) {
+      notify(err.message || "Could not load Google Sheet.", "error");
+    } finally {
+      setGsheetFetching(false);
+    }
+  };
+
   const handleRunImport = async () => {
-    if (!uploadFile) return;
     if (!mapping.phone) {
       notify("Please map the Phone column first.", "warning");
       return;
     }
     setImporting(true);
     try {
-      const fd = new FormData();
-      fd.append("file", uploadFile);
-      fd.append("column_mapping", JSON.stringify(mapping));
-      fd.append("group_name", importGroup);
-
-      const summary = await api.post<ImportSummary>("/contacts/import", fd);
+      let summary: ImportSummary;
+      if (importSource === "gsheet") {
+        summary = await api.post<ImportSummary>("/contacts/google-sheet/import", {
+          url: gsheetUrl.trim(),
+          column_mapping: mapping,
+          group_name: importGroup,
+        });
+      } else {
+        if (!uploadFile) {
+          notify("Please select a file first.", "warning");
+          return;
+        }
+        const fd = new FormData();
+        fd.append("file", uploadFile);
+        fd.append("column_mapping", JSON.stringify(mapping));
+        fd.append("group_name", importGroup);
+        summary = await api.post<ImportSummary>("/contacts/import", fd);
+      }
       setSearch("");
       setGroupFilter(String((summary as any).group_id || "all"));
       setPage(1);
@@ -343,6 +383,7 @@ export const ContactsPage: React.FC<ContactsPageProps> = () => {
       notes: "",
       tags: "",
     });
+    setFormErrors({});
     setEditModal({ open: true, contact: null });
   };
 
@@ -361,23 +402,37 @@ export const ContactsPage: React.FC<ContactsPageProps> = () => {
       notes: c.notes,
       tags: c.tags,
     });
+    setFormErrors({});
     setEditModal({ open: true, contact: c });
   };
 
   const saveContact = async (e: React.FormEvent) => {
     e.preventDefault();
+    const ccRes = validateCountryCode(form.country_code);
+    const phoneRes = validatePhone(form.phone, ccRes.value);
+    const emailRes = validateEmail(form.email, false);
+    const errs: { phone?: string; country_code?: string; email?: string } = {};
+    if (!ccRes.valid) errs.country_code = ccRes.error;
+    if (!phoneRes.valid) errs.phone = phoneRes.error;
+    if (!emailRes.valid) errs.email = emailRes.error;
+    setFormErrors(errs);
+    if (errs.phone || errs.country_code || errs.email) {
+      notify(errs.phone || errs.country_code || errs.email || "Invalid input", "error");
+      return;
+    }
+    const payload = {
+      ...form,
+      phone: form.phone.trim(),
+      country_code: ccRes.value,
+      email: emailRes.value,
+      group_ids: membership,
+    };
     try {
       if (editModal.contact) {
-        await api.put(`/contacts/${editModal.contact.id}`, {
-          ...form,
-          group_ids: membership,
-        });
+        await api.put(`/contacts/${editModal.contact.id}`, payload);
         notify("Contact updated.", "success");
       } else {
-        await api.post(`/contacts`, {
-          ...form,
-          group_ids: membership,
-        });
+        await api.post(`/contacts`, payload);
         setSearch("");
         setPage(1);
         setTab("contacts");
@@ -988,40 +1043,93 @@ export const ContactsPage: React.FC<ContactsPageProps> = () => {
       <Modal
         open={importOpen}
         onClose={() => setImportOpen(false)}
-        title="Import Contacts from Excel / CSV"
+        title="Import Contacts (Excel / CSV / Google Sheets)"
         subtitle="Phone numbers are stored strictly as strings. Only opted-in contacts with documented source enter campaigns."
         maxWidth="max-w-3xl"
       >
         {!importSummary ? (
           <div className="space-y-5">
-            <label
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => {
-                e.preventDefault();
-                const f = e.dataTransfer.files?.[0];
-                if (f) handleFileSelected(f);
-              }}
-              className="block border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-2xl p-8 text-center cursor-pointer hover:border-[#128C7E] transition"
-            >
-              <Upload className="w-8 h-8 mx-auto text-[#128C7E] mb-2" />
-              <div className="text-sm font-medium">
-                {uploadFile
-                  ? uploadFile.name
-                  : "Drag & drop .xlsx or .csv file here, or click to browse"}
+            <div className="inline-flex rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 p-1">
+              {(
+                [
+                  ["file", "Excel / CSV File"],
+                  ["gsheet", "Google Sheets URL"],
+                ] as const
+              ).map(([src, label]) => (
+                <button
+                  key={src}
+                  type="button"
+                  onClick={() => {
+                    setImportSource(src);
+                    setPreview(null);
+                    setMapping({});
+                  }}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${
+                    importSource === src
+                      ? "bg-[#075E54] text-white shadow-sm"
+                      : "text-slate-600 dark:text-slate-300"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {importSource === "gsheet" ? (
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-700 p-5 space-y-3">
+                <label className="hk-label mb-0">
+                  Google Sheet Link (Anyone with the link can view)
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    className="hk-input flex-1 min-w-[240px]"
+                    placeholder="https://docs.google.com/spreadsheets/d/..."
+                    value={gsheetUrl}
+                    onChange={(e) => setGsheetUrl(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    disabled={gsheetFetching}
+                    onClick={() => void handleGoogleSheetPreview()}
+                    className="hk-btn-primary"
+                  >
+                    {gsheetFetching ? "Loading…" : "Fetch Sheet"}
+                  </button>
+                </div>
+                <p className="text-xs text-slate-500">
+                  Share your sheet as <strong>Anyone with the link → Viewer</strong>, then paste the URL above.
+                </p>
               </div>
-              <div className="text-xs text-slate-500 mt-1">
-                Default country code: +91 • Max 15 MB
-              </div>
-              <input
-                type="file"
-                accept=".xlsx,.csv,.xlsm"
-                className="hidden"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
+            ) : (
+              <label
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const f = e.dataTransfer.files?.[0];
                   if (f) handleFileSelected(f);
                 }}
-              />
-            </label>
+                className="block border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-2xl p-8 text-center cursor-pointer hover:border-[#128C7E] transition"
+              >
+                <Upload className="w-8 h-8 mx-auto text-[#128C7E] mb-2" />
+                <div className="text-sm font-medium">
+                  {uploadFile
+                    ? uploadFile.name
+                    : "Drag & drop .xlsx or .csv file here, or click to browse"}
+                </div>
+                <div className="text-xs text-slate-500 mt-1">
+                  Default country code: +91 • Max 15 MB
+                </div>
+                <input
+                  type="file"
+                  accept=".xlsx,.csv,.xlsm"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) handleFileSelected(f);
+                  }}
+                />
+              </label>
+            )}
 
             {preview && (
               <>
@@ -1192,21 +1300,56 @@ export const ContactsPage: React.FC<ContactsPageProps> = () => {
               <label className="hk-label">Phone *</label>
               <input
                 required
-                className="hk-input font-mono"
+                className={`hk-input font-mono ${formErrors.phone ? "border-red-500 focus:border-red-500" : ""}`}
                 value={form.phone}
-                onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setForm({ ...form, phone: val });
+                  if (formErrors.phone) {
+                    const r = validatePhone(val, form.country_code);
+                    setFormErrors((prev) => ({
+                      ...prev,
+                      phone: r.valid ? undefined : r.error,
+                    }));
+                  }
+                }}
+                onBlur={() => {
+                  if (form.phone.trim()) {
+                    const r = validatePhone(form.phone, form.country_code);
+                    setFormErrors((prev) => ({
+                      ...prev,
+                      phone: r.valid ? undefined : r.error,
+                    }));
+                  }
+                }}
                 placeholder="Mobile number"
               />
+              {formErrors.phone && (
+                <p className="text-xs text-red-500 mt-1">{formErrors.phone}</p>
+              )}
             </div>
             <div>
               <label className="hk-label">Country Code</label>
               <input
-                className="hk-input"
+                className={`hk-input ${formErrors.country_code ? "border-red-500 focus:border-red-500" : ""}`}
                 value={form.country_code}
-                onChange={(e) =>
-                  setForm({ ...form, country_code: e.target.value })
-                }
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setForm({ ...form, country_code: val });
+                  if (formErrors.country_code) {
+                    const r = validateCountryCode(val);
+                    setFormErrors((prev) => ({
+                      ...prev,
+                      country_code: r.valid ? undefined : r.error,
+                    }));
+                  }
+                }}
               />
+              {formErrors.country_code && (
+                <p className="text-xs text-red-500 mt-1">
+                  {formErrors.country_code}
+                </p>
+              )}
             </div>
             <div>
               <label className="hk-label">Company</label>
@@ -1219,11 +1362,32 @@ export const ContactsPage: React.FC<ContactsPageProps> = () => {
             <div>
               <label className="hk-label">Email</label>
               <input
-                className="hk-input"
+                className={`hk-input ${formErrors.email ? "border-red-500 focus:border-red-500" : ""}`}
                 type="email"
                 value={form.email}
-                onChange={(e) => setForm({ ...form, email: e.target.value })}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setForm({ ...form, email: val });
+                  if (formErrors.email) {
+                    const r = validateEmail(val, false);
+                    setFormErrors((prev) => ({
+                      ...prev,
+                      email: r.valid ? undefined : r.error,
+                    }));
+                  }
+                }}
+                onBlur={() => {
+                  const r = validateEmail(form.email, false);
+                  setFormErrors((prev) => ({
+                    ...prev,
+                    email: r.valid ? undefined : r.error,
+                  }));
+                }}
+                placeholder="name@example.com"
               />
+              {formErrors.email && (
+                <p className="text-xs text-red-500 mt-1">{formErrors.email}</p>
+              )}
             </div>
             <div>
               <label className="hk-label">City</label>
@@ -1419,13 +1583,14 @@ export const ContactsPage: React.FC<ContactsPageProps> = () => {
                 checked={allVisibleWaSelected}
                 disabled={!visibleWaContacts.length}
                 onChange={(e) => {
-                  const next = new Set(waSelected);
-                  if (e.target.checked) {
-                    visibleWaContacts.forEach((c) => next.add(c.phone));
-                  } else {
-                    visibleWaContacts.forEach((c) => next.delete(c.phone));
-                  }
-                  setWaSelected(next);
+                  const add = e.target.checked;
+                  setWaSelected((prev) => {
+                    const next = new Set(prev);
+                    visibleWaContacts.forEach((c) =>
+                      add ? next.add(c.phone) : next.delete(c.phone),
+                    );
+                    return next;
+                  });
                 }}
               />
               <span>
@@ -1433,8 +1598,50 @@ export const ContactsPage: React.FC<ContactsPageProps> = () => {
                 {visibleWaContacts.length})
               </span>
             </label>
-            <span className="muted">{waSelected.size} selected</span>
+            <div className="flex items-center gap-3">
+              <span className="muted">{waSelected.size} selected</span>
+              {waSelected.size > 0 && (
+                <button
+                  type="button"
+                  className="text-red-500 hover:underline font-medium"
+                  onClick={() => setWaSelected(new Set())}
+                >
+                  Clear all
+                </button>
+              )}
+            </div>
           </div>
+
+          {waSelected.size > 0 && (
+            <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto p-2 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800">
+              {waContacts
+                .filter((c) => waSelected.has(c.phone))
+                .map((c) => (
+                  <span
+                    key={`sel-${c.phone}`}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-xs bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800"
+                  >
+                    <span className="truncate max-w-[140px]">
+                      {c.name || c.phone}
+                    </span>
+                    <button
+                      type="button"
+                      className="hover:text-red-500 font-bold leading-none"
+                      aria-label={`Remove ${c.name || c.phone}`}
+                      onClick={() =>
+                        setWaSelected((prev) => {
+                          const next = new Set(prev);
+                          next.delete(c.phone);
+                          return next;
+                        })
+                      }
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+            </div>
+          )}
 
           <div className="border border-slate-200 dark:border-slate-800 rounded-xl max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
             {waLoading ? (
@@ -1459,10 +1666,13 @@ export const ContactsPage: React.FC<ContactsPageProps> = () => {
                       type="checkbox"
                       checked={checked}
                       onChange={(e) => {
-                        const next = new Set(waSelected);
-                        if (e.target.checked) next.add(c.phone);
-                        else next.delete(c.phone);
-                        setWaSelected(next);
+                        const add = e.target.checked;
+                        setWaSelected((prev) => {
+                          const next = new Set(prev);
+                          if (add) next.add(c.phone);
+                          else next.delete(c.phone);
+                          return next;
+                        });
                       }}
                     />
                     <Avatar name={c.name || c.phone} />

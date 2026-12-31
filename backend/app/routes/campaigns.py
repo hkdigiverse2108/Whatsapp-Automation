@@ -1,13 +1,17 @@
+import base64
 from datetime import date, timedelta
 from collections import Counter
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from app.database import Workspace, get_db, uid, stamp, check, search as match
 from app.schemas import (
     CampaignCreate,
+    CampaignUpdate,
     BatchPlanPreviewRequest,
     OutcomeRequest,
+    TestSendRequest,
 )
-from app.utils.security import render_message_template
+from app.utils.phone import normalize_phone
+from app.utils.security import render_message_template, safe_filename
 from app.routes.contacts import block, export_rows
 from app.services.browser_service import bridge
 
@@ -118,7 +122,9 @@ def make(db, d, copy=False):
         body=d.message_body,
         include_opt_out=d.include_opt_out,
         opt_out_text=d.opt_out_text,
-        media_filename=None,
+        media_id=d.media_id,
+        media_filename=d.media_filename,
+        media_mime=d.media_mime,
     )
     batches = []
     rows = []
@@ -131,6 +137,7 @@ def make(db, d, copy=False):
             campaign_id=cid,
             campaign_name=d.name,
             campaign_daily_limit=d.daily_limit,
+            send_mode=d.send_mode,
             total_contacts=b["total"],
             status="ready",
             **stats(b["total"]),
@@ -186,6 +193,7 @@ def make(db, d, copy=False):
             start_date=batches[0]["planned_date"],
             daily_limit=d.daily_limit,
             skip_weekends=d.skip_weekends,
+            send_mode=d.send_mode,
             status="active",
             total_contacts=total,
             eligible_contacts=len(rows),
@@ -256,6 +264,68 @@ def detail(key: int, db: Workspace = DB):
     }
 
 
+@router.put("/campaigns/{key}")
+def update_campaign(key: int, d: CampaignUpdate, db: Workspace = DB):
+    c = db.one("campaigns", key)
+    check(c["status"] != "deleted", "Campaign removed.", 404)
+    name = d.name.strip()
+    check(name, "Campaign name is required.")
+    check(d.message_body.strip(), "Message body is required.")
+    pending_rows = list(db.find("rows", {"campaign_id": key, "status": "pending"}))
+    updates = []
+    for r in pending_rows:
+        msg = render_message_template(
+            d.message_body,
+            name=r["name"],
+            phone=r["phone"],
+            city=r["city"],
+            company=r["company"],
+            include_opt_out=d.include_opt_out,
+            opt_out_text=d.opt_out_text,
+        )
+        check(
+            0 < len(msg) <= 4096,
+            "A personalized message exceeds the 4,096 character limit.",
+        )
+        updates.append((r["id"], msg))
+    version = {
+        **(c.get("message_version") or {}),
+        "body": d.message_body,
+        "include_opt_out": d.include_opt_out,
+        "opt_out_text": d.opt_out_text,
+        "media_id": d.media_id,
+        "media_filename": d.media_filename,
+        "media_mime": d.media_mime,
+    }
+    updated = db.edit(
+        "campaigns",
+        key,
+        name=name,
+        client_name=d.client_name.strip(),
+        description=d.description.strip(),
+        campaign_type=d.campaign_type,
+        send_mode=d.send_mode,
+        message_version=version,
+        updated_at=stamp(),
+    )
+    db.change(
+        "batches",
+        {"campaign_id": key, "removed": {"$ne": True}},
+        campaign_name=name,
+        send_mode=d.send_mode,
+    )
+    db.change("rows", {"campaign_id": key}, campaign_name=name)
+    for rid, msg in updates:
+        db.edit("rows", rid, rendered_message=msg)
+    db.log(
+        "campaign",
+        "updated",
+        f"Updated '{name}' ({len(updates)} pending messages refreshed)",
+        campaign_id=key,
+    )
+    return updated
+
+
 @router.post("/campaigns/{key}/{action}")
 def control(key: int, action: str, db: Workspace = DB):
     with db.atomic():
@@ -276,6 +346,7 @@ def control(key: int, action: str, db: Workspace = DB):
                     opt_out_text=v["opt_out_text"],
                     daily_limit=c["daily_limit"],
                     skip_weekends=c["skip_weekends"],
+                    send_mode=c.get("send_mode", "manual"),
                     contact_ids=[
                         x["contact_id"] for x in db.find("rows", dict(campaign_id=key))
                     ],
@@ -307,18 +378,31 @@ def remove(key: int, db: Workspace = DB):
 
 
 def allowance(db):
-    today = str(db.today)
+    today_dt = db.today
+    today = str(today_dt)
+    week_start = str(today_dt - timedelta(days=today_dt.weekday()))
+    month_start = str(today_dt.replace(day=1))
     totals = Counter(
         r["status"] for r in db.find("rows", dict(processed_date=today), {"status": 1})
     )
     n = sum(totals.values())
+    weekly_n = db.count("rows", {"processed_date": {"$gte": week_start, "$lte": today}})
+    monthly_n = db.count("rows", {"processed_date": {"$gte": month_start, "$lte": today}})
     limit = db.prefs["overall_daily_limit"]
+    weekly_limit = db.prefs.get("overall_weekly_limit", 3000)
+    monthly_limit = db.prefs.get("overall_monthly_limit", 10000)
     return dict(
         date=today,
         timezone=db.prefs["timezone"],
         overall_daily_limit=limit,
         total_processed=n,
         remaining=max(limit - n, 0),
+        overall_weekly_limit=weekly_limit,
+        weekly_processed=weekly_n,
+        weekly_remaining=max(weekly_limit - weekly_n, 0),
+        overall_monthly_limit=monthly_limit,
+        monthly_processed=monthly_n,
+        monthly_remaining=max(monthly_limit - monthly_n, 0),
         **{k: totals[k] for k in RESULTS},
     )
 
@@ -393,7 +477,10 @@ def guard(db, b):
     )
     c = db.one("campaigns", b["campaign_id"])
     check(c["status"] == "active", "Resume this campaign first.", 409)
-    check(allowance(db)["remaining"] > 0, "Workspace daily limit reached.", 409)
+    a = allowance(db)
+    check(a["remaining"] > 0, "Workspace daily limit reached.", 409)
+    check(a["weekly_remaining"] > 0, "Workspace weekly limit reached.", 409)
+    check(a["monthly_remaining"] > 0, "Workspace monthly limit reached.", 409)
     check(
         db.count("rows", dict(campaign_id=c["id"], processed_date=str(db.today)))
         < c["daily_limit"],
@@ -528,6 +615,67 @@ def outcome(key: int, d: OutcomeRequest, db: Workspace = DB):
         return dict(batch=refresh(db, b), status=d.outcome)
 
 
+def media_payload(db, media_id):
+    if not media_id:
+        return {}
+    m = db.one("media", media_id, False)
+    if not m:
+        return {}
+    return dict(file=m["data"], mime=m["mime"], filename=m["filename"])
+
+
+@router.post("/campaigns/media")
+def upload_campaign_media(file: UploadFile = File(...), db: Workspace = DB):
+    content = file.file.read(5 * 1024 * 1024 + 1)
+    check(bool(content) and len(content) <= 5 * 1024 * 1024, "Choose a file up to 5 MB.")
+    mime = None
+    if content.startswith(b"%PDF-"):
+        mime = "application/pdf"
+    elif content.startswith(b"\x89PNG"):
+        mime = "image/png"
+    elif content.startswith(b"\xff\xd8\xff"):
+        mime = "image/jpeg"
+    elif len(content) > 12 and content[4:8] == b"ftyp":
+        mime = "video/mp4"
+    check(mime, "Choose an Image (JPEG/PNG), Video (MP4), or PDF up to 5 MB.")
+    mid = uid()
+    name = safe_filename(file.filename)
+    db.insert(
+        "media",
+        dict(
+            id=mid,
+            filename=name,
+            mime=mime,
+            data=base64.b64encode(content).decode(),
+            created_at=stamp(),
+        ),
+    )
+    return dict(id=mid, filename=name, mime=mime)
+
+
+@router.post("/campaigns/test-send")
+def test_send(d: TestSendRequest, db: Workspace = DB):
+    check(db.allowed("whatsapp"), "Live WhatsApp access is required.", 403)
+    phone, _, err = normalize_phone(
+        d.phone, None, db.prefs["default_country_code"]
+    )
+    check(phone, err)
+    check(d.message_body.strip() or d.media_id, "Enter a message or attach media.")
+    state = bridge(db, "status")
+    check(state.get("state") == "ready", "Link WhatsApp first.", 409)
+    extra = media_payload(db, d.media_id)
+    receipt = bridge(
+        db,
+        "send",
+        chat=phone,
+        text=d.message_body.strip(),
+        expectedNumber=state.get("number"),
+        **extra,
+    )
+    db.log("campaign", "test_send", f"Sent test message to {phone}")
+    return dict(ok=True, phone=phone, receipt=receipt)
+
+
 @router.post("/batches/contacts/{key}/send")
 def send(key: int, db: Workspace = DB):
     from app.database import now
@@ -539,6 +687,7 @@ def send(key: int, db: Workspace = DB):
     with db.atomic():
         r = db.one("rows", key)
         b = get_batch(db, r["batch_id"])
+        c = db.one("campaigns", r["campaign_id"])
         guard(db, b)
         check(
             b["status"] == "in_progress"
@@ -560,6 +709,7 @@ def send(key: int, db: Workspace = DB):
     status = "needs_review"
     reason = "Check WhatsApp before marking the outcome."
     receipt = {}
+    extra = media_payload(db, (c.get("message_version") or {}).get("media_id"))
     try:
         if valid(db, r):
             receipt = bridge(
@@ -568,6 +718,7 @@ def send(key: int, db: Workspace = DB):
                 chat=r["phone"],
                 text=r["rendered_message"],
                 expectedNumber=state.get("number"),
+                **extra,
             )
             if (receipt.get("ack") or 0) > 0:
                 status = "confirmed_sent"

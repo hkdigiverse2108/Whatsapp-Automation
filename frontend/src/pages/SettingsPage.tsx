@@ -1,7 +1,16 @@
 import { useLive } from "../services/live";
 import { PasswordField } from "../components/PasswordField";
 import React, { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, Database, RotateCcw, Save, Trash2, Upload } from "lucide-react";
+import {
+  CheckCircle2,
+  Database,
+  Eye,
+  EyeOff,
+  RotateCcw,
+  Save,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import defaultLogoMark from "../assets/logo-mark.png";
 import { api, formatDateTime } from "../services/api";
 import { AppSettings } from "../types";
@@ -39,6 +48,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [pwdEmail, setPwdEmail] = useState("");
   const [pwdCode, setPwdCode] = useState("");
   const [pwdBusy, setPwdBusy] = useState(false);
+  const [showCurrentPwd, setShowCurrentPwd] = useState(false);
+  const [showConfirmPwd, setShowConfirmPwd] = useState(false);
 
   const load = useCallback(async () => {
     const [s, b] = await Promise.all([
@@ -258,6 +269,40 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             />
           </div>
           <div>
+            <label className="hk-label">
+              Overall Weekly Workload Limit (All Campaigns)
+            </label>
+            <input
+              type="number"
+              min={1}
+              className="hk-input"
+              value={form.overall_weekly_limit ?? 3000}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  overall_weekly_limit: Number(e.target.value) || 3000,
+                })
+              }
+            />
+          </div>
+          <div>
+            <label className="hk-label">
+              Overall Monthly Workload Limit (All Campaigns)
+            </label>
+            <input
+              type="number"
+              min={1}
+              className="hk-input"
+              value={form.overall_monthly_limit ?? 10000}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  overall_monthly_limit: Number(e.target.value) || 10000,
+                })
+              }
+            />
+          </div>
+          <div>
             <label className="hk-label">Theme</label>
             <Select
               value={form.theme}
@@ -301,108 +346,137 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </div>
       </form>
 
-      <form
-        className="hk-card p-6 space-y-4"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          if (pwdBusy) return;
-          const payload = Object.fromEntries(new FormData(e.currentTarget));
-          setPwdBusy(true);
-          try {
-            if (!pwdChallenge) {
-              const r = await api.post<{ challenge: string; email: string }>(
-                "/auth/change-password/request",
-                payload,
-              );
-              setPwdChallenge(r.challenge);
-              setPwdEmail(r.email);
-              setPwdCode("");
-              notify(`Verification code sent to ${r.email}.`, "success");
-            } else {
-              await api.post("/auth/change-password", {
-                ...payload,
-                challenge: pwdChallenge,
-                code: pwdCode.trim(),
-              });
-              notify("Password changed. Please sign in again.", "success");
-              window.dispatchEvent(new Event("expired"));
+      {!isSuperAdmin ? (
+        <div className="hk-card p-6 space-y-1.5">
+          <h2 className="text-base font-semibold">Change your password</h2>
+          <p className="text-sm text-slate-500 dark:text-slate-400">
+            Contact admin to change password.
+          </p>
+        </div>
+      ) : (
+        <form
+          className="hk-card p-6 space-y-4"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (pwdBusy) return;
+            const payload = Object.fromEntries(new FormData(e.currentTarget));
+            setPwdBusy(true);
+            try {
+              if (!pwdChallenge) {
+                const r = await api.post<{ challenge: string; email: string }>(
+                  "/auth/change-password/request",
+                  payload,
+                );
+                setPwdChallenge(r.challenge);
+                setPwdEmail(r.email);
+                setPwdCode("");
+                notify(`Verification code sent to ${r.email}.`, "success");
+              } else {
+                await api.post("/auth/change-password", {
+                  ...payload,
+                  challenge: pwdChallenge,
+                  code: pwdCode.trim(),
+                });
+                notify("Password changed. Please sign in again.", "success");
+                window.dispatchEvent(new Event("expired"));
+              }
+            } catch (err: any) {
+              notify(err.message, "error");
+            } finally {
+              setPwdBusy(false);
             }
-          } catch (err: any) {
-            notify(err.message, "error");
-          } finally {
-            setPwdBusy(false);
-          }
-        }}
-      >
-        <h2 className="text-base font-semibold">Change your password</h2>
-        <div className="grid sm:grid-cols-3 gap-3">
-          <PasswordField name="new_password" label="New password" />
-          <label className="capitalize">
-            Current password
-            <input
-              className="hk-input mt-1"
-              type="password"
-              required
-              minLength={1}
-              maxLength={72}
-              name="current_password"
-            />
-          </label>
-          <label className="capitalize">
-            Confirm password
-            <input
-              className="hk-input mt-1"
-              type="password"
-              required
-              minLength={12}
-              maxLength={72}
-              name="confirm_password"
-            />
-          </label>
-        </div>
-        {pwdChallenge && (
-          <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 p-4 space-y-2.5">
-            <p className="text-xs text-slate-600 dark:text-slate-300">
-              Enter the 6-digit verification code sent to <b>{pwdEmail}</b> to
-              confirm your password change.
-            </p>
-            <div className="flex flex-wrap items-center gap-2.5">
-              <input
-                className="hk-input w-44 font-mono tracking-widest text-center"
-                type="text"
-                inputMode="numeric"
-                maxLength={6}
-                pattern="\d{6}"
-                placeholder="6-digit OTP"
-                value={pwdCode}
-                onChange={(e) =>
-                  setPwdCode(e.target.value.replace(/\D/g, "").slice(0, 6))
-                }
-                required
-              />
-              <button
-                type="button"
-                className="hk-btn-secondary"
-                onClick={() => {
-                  setPwdChallenge("");
-                  setPwdCode("");
-                }}
-              >
-                Cancel
-              </button>
-            </div>
+          }}
+        >
+          <h2 className="text-base font-semibold">Change your password</h2>
+          <div className="grid sm:grid-cols-3 gap-3">
+            <PasswordField name="new_password" label="New password" />
+            <label className="capitalize">
+              Current password
+              <div className="relative mt-1">
+                <input
+                  className="hk-input pr-10"
+                  type={showCurrentPwd ? "text" : "password"}
+                  required
+                  minLength={1}
+                  maxLength={72}
+                  name="current_password"
+                />
+                <button
+                  type="button"
+                  className="icon absolute right-1 top-1"
+                  aria-label="Show or hide current password"
+                  onClick={() => setShowCurrentPwd((v) => !v)}
+                >
+                  {showCurrentPwd ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
+            </label>
+            <label className="capitalize">
+              Confirm password
+              <div className="relative mt-1">
+                <input
+                  className="hk-input pr-10"
+                  type={showConfirmPwd ? "text" : "password"}
+                  required
+                  minLength={12}
+                  maxLength={72}
+                  name="confirm_password"
+                />
+                <button
+                  type="button"
+                  className="icon absolute right-1 top-1"
+                  aria-label="Show or hide confirm password"
+                  onClick={() => setShowConfirmPwd((v) => !v)}
+                >
+                  {showConfirmPwd ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
+            </label>
           </div>
-        )}
-        <div className="flex items-center gap-2.5">
-          <button disabled={pwdBusy} className="hk-btn-primary">
-            {pwdBusy
-              ? "Please wait..."
-              : pwdChallenge
-                ? "Verify OTP & Change Password"
-                : "Send Verification Code"}
-          </button>
-        </div>
-      </form>
+          {pwdChallenge && (
+            <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 p-4 space-y-2.5">
+              <p className="text-xs text-slate-600 dark:text-slate-300">
+                Enter the 6-digit verification code sent to <b>{pwdEmail}</b> to
+                confirm your password change.
+              </p>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <input
+                  className="hk-input w-44 font-mono tracking-widest text-center"
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  pattern="\d{6}"
+                  placeholder="6-digit OTP"
+                  value={pwdCode}
+                  onChange={(e) =>
+                    setPwdCode(e.target.value.replace(/\D/g, "").slice(0, 6))
+                  }
+                  required
+                />
+                <button
+                  type="button"
+                  className="hk-btn-secondary"
+                  onClick={() => {
+                    setPwdChallenge("");
+                    setPwdCode("");
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+          <div className="flex items-center gap-2.5">
+            <button disabled={pwdBusy} className="hk-btn-primary">
+              {pwdBusy
+                ? "Please wait..."
+                : pwdChallenge
+                  ? "Verify OTP & Change Password"
+                  : "Send Verification Code"}
+            </button>
+          </div>
+        </form>
+      )}
       {/* Backups */}
       <div className="hk-card p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">

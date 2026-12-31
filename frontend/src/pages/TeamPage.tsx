@@ -13,6 +13,7 @@ import {
 import { Select } from "../components/ui/Select";
 import { Account } from "../types";
 import { api, formatDateTime as date } from "../services/api";
+import { validateEmail } from "../services/validation";
 import { cleanQuery, matches } from "../services/search";
 import { useToast } from "../components/ui/Toast";
 import { ConfirmDialog, Modal } from "../components/ui/Modal";
@@ -718,9 +719,9 @@ export function TeamPage() {
               e.preventDefault();
               const d = Object.fromEntries(new FormData(e.currentTarget));
               if (!id) {
-                const email = String(d.email || "").trim().toLowerCase();
-                if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
-                  notify("Enter a valid email address.", "error");
+                const emailRes = validateEmail(String(d.email || ""), true);
+                if (!emailRes.valid) {
+                  notify(emailRes.error || "Enter a valid email address.", "error");
                   return;
                 }
                 const mobile = String(d.mobile_number || "").trim();
@@ -731,7 +732,7 @@ export function TeamPage() {
                   );
                   return;
                 }
-                d.email = email;
+                d.email = emailRes.value;
                 d.mobile_number = mobile;
               }
               save(() =>

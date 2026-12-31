@@ -9,8 +9,7 @@ export type PageId =
   | "reports"
   | "settings"
   | "inbox"
-  | "team"
-  | "help";
+  | "team";
 
 export interface Account {
   name: string;
@@ -93,6 +92,7 @@ export interface BatchSummary {
   campaign_id: number;
   campaign_name: string;
   campaign_daily_limit: number;
+  send_mode?: "manual" | "auto";
   day_number: number;
   planned_date: string;
   contact_range_start: number;
@@ -183,6 +183,12 @@ export interface DailyAllowance {
   needs_review: number;
   opted_out: number;
   remaining: number;
+  overall_weekly_limit?: number;
+  weekly_processed?: number;
+  weekly_remaining?: number;
+  overall_monthly_limit?: number;
+  monthly_processed?: number;
+  monthly_remaining?: number;
 }
 
 export interface DashboardData {
@@ -241,6 +247,8 @@ export interface AppSettings {
   default_country_code: string;
   default_daily_limit: number;
   overall_daily_limit: number;
+  overall_weekly_limit?: number;
+  overall_monthly_limit?: number;
   timezone: string;
   working_days: number[];
   theme: "light" | "dark";

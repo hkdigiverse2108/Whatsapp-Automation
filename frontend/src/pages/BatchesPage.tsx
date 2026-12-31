@@ -57,10 +57,15 @@ export const BatchesPage: React.FC<BatchesPageProps> = ({
   const [currentContact, setCurrentContact] = useState<any | null>(null);
   const [errorReason, setErrorReason] = useState("");
   const [execBusy, setExecBusy] = useState(false);
+  const [autoMode, setAutoMode] = useState(false);
   const [outcomeConfirm, setOutcomeConfirm] = useState<{
     bc: BatchContactItem;
     outcome: string;
   } | null>(null);
+
+  useEffect(() => {
+    setAutoMode(execBatch?.send_mode === "auto");
+  }, [execBatch?.id]);
 
   const loadBatches = useCallback(async () => {
     try {
@@ -167,6 +172,49 @@ export const BatchesPage: React.FC<BatchesPageProps> = ({
     }
   }, [initialBatchId, batches]);
 
+  const sendCurrentContact = useCallback(async () => {
+    if (!currentContact || execBusy) return;
+    setExecBusy(true);
+    try {
+      const r = await api.post<any>(
+        "/batches/contacts/" + currentContact.batch_contact_id + "/send",
+      );
+      notify(
+        r.status === "confirmed_sent"
+          ? "Accepted by WhatsApp."
+          : "Delivery uncertain. Check your inbox before resolving in the batch details.",
+        r.status === "confirmed_sent" ? "success" : "warning",
+      );
+      setExecBatch(r.batch);
+      setCurrentContact(null);
+      loadBatches();
+      if (r.batch.status === "in_progress") await fetchNextContact(r.batch.id);
+    } catch (e: any) {
+      notify(e.message, "error");
+      setAutoMode(false);
+      setCurrentContact(null);
+      loadBatches();
+    } finally {
+      setExecBusy(false);
+    }
+  }, [currentContact, execBusy, loadBatches, notify]);
+
+  useEffect(() => {
+    if (
+      !autoMode ||
+      !execBatch ||
+      execBatch.status !== "in_progress" ||
+      !currentContact ||
+      execBusy
+    ) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      void sendCurrentContact();
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [autoMode, execBatch?.id, execBatch?.status, currentContact?.batch_contact_id, execBusy, sendCurrentContact]);
+
   const handleOutcome = async (outcome: string) => {
     if (!currentContact || !execBatch) return;
     setExecBusy(true);
@@ -236,13 +284,35 @@ export const BatchesPage: React.FC<BatchesPageProps> = ({
                 Overall Daily Allowance ({allowance.date} • {allowance.timezone}
                 )
               </div>
-              <div className="text-xs text-slate-500">
-                Processed {allowance.total_processed} /{" "}
-                {allowance.overall_daily_limit} •{" "}
-                <strong className="text-[#128C7E]">
-                  {allowance.remaining} remaining
-                </strong>{" "}
-                across all campaigns
+              <div className="text-xs text-slate-500 flex flex-wrap gap-x-3 gap-y-0.5">
+                <span>
+                  Daily: {allowance.total_processed} /{" "}
+                  {allowance.overall_daily_limit} (
+                  <strong className="text-[#128C7E]">
+                    {allowance.remaining} left
+                  </strong>
+                  )
+                </span>
+                {allowance.overall_weekly_limit !== undefined && (
+                  <span>
+                    Weekly: {allowance.weekly_processed ?? 0} /{" "}
+                    {allowance.overall_weekly_limit} (
+                    <strong className="text-[#128C7E]">
+                      {allowance.weekly_remaining ?? 0} left
+                    </strong>
+                    )
+                  </span>
+                )}
+                {allowance.overall_monthly_limit !== undefined && (
+                  <span>
+                    Monthly: {allowance.monthly_processed ?? 0} /{" "}
+                    {allowance.overall_monthly_limit} (
+                    <strong className="text-[#128C7E]">
+                      {allowance.monthly_remaining ?? 0} left
+                    </strong>
+                    )
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -530,7 +600,31 @@ export const BatchesPage: React.FC<BatchesPageProps> = ({
                 <StatusBadge status={execBatch.status} />
                 <span>Progress: {execBatch.progress_pct}%</span>
               </div>
-              <div className="flex gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <div
+                  className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-0.5"
+                  title="Switch between manual and automatic sending"
+                >
+                  {(
+                    [
+                      [false, "Manual"],
+                      [true, "Auto"],
+                    ] as const
+                  ).map(([isAuto, label]) => (
+                    <button
+                      key={label}
+                      type="button"
+                      onClick={() => setAutoMode(isAuto)}
+                      className={`px-2.5 py-1 rounded-md text-xs font-semibold transition ${
+                        autoMode === isAuto
+                          ? "bg-[#075E54] text-white shadow-sm"
+                          : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
                 <button
                   type="button"
                   onClick={() => handleBatchControl(execBatch, "pause")}
@@ -578,36 +672,14 @@ export const BatchesPage: React.FC<BatchesPageProps> = ({
 
                 <button
                   className="hk-btn-primary w-full"
-                  disabled={execBusy}
-                  onClick={async () => {
-                    setExecBusy(true);
-                    try {
-                      const r = await api.post<any>(
-                        "/batches/contacts/" +
-                          currentContact.batch_contact_id +
-                          "/send",
-                      );
-                      notify(
-                        r.status === "confirmed_sent"
-                          ? "Accepted by WhatsApp."
-                          : "Delivery uncertain. Check your inbox before resolving in the batch details.",
-                        r.status === "confirmed_sent" ? "success" : "warning",
-                      );
-                      setExecBatch(r.batch);
-                      setCurrentContact(null);
-                      loadBatches();
-                      if (r.batch.status === "in_progress")
-                        await fetchNextContact(r.batch.id);
-                    } catch (e: any) {
-                      notify(e.message, "error");
-                      setCurrentContact(null);
-                      loadBatches();
-                    } finally {
-                      setExecBusy(false);
-                    }
-                  }}
+                  disabled={execBusy || autoMode}
+                  onClick={() => void sendCurrentContact()}
                 >
-                  Send this message
+                  {autoMode
+                    ? "Auto-sending active…"
+                    : execBusy
+                      ? "Sending…"
+                      : "Send this message"}
                 </button>
 
                 <div>
