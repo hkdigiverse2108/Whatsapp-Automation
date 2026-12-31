@@ -287,16 +287,18 @@ def revoke(u, **changes):
     col("sessions").delete_many({"user_id": u["id"], "version": u["version"]})
 
 
-class Change(BaseModel):
-    current_password: str = Field(max_length=72)
+class ChangeRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=72)
     new_password: str
     confirm_password: str
 
 
-@router.post("/change-password")
-def change(d: Change, request: Request):
-    u = current(request)
-    throttle("change:" + u["email"], 600, 6)
+class Change(ChangeRequest):
+    challenge: str = Field(pattern=r"^[\w-]{43}$")
+    code: str = Field(pattern=r"^[0-9]{6}$")
+
+
+def validate_change_passwords(u, d: ChangeRequest):
     check(
         len(d.current_password.encode()) <= 72
         and bcrypt.checkpw(d.current_password.encode(), u["password_hash"].encode()),
@@ -306,8 +308,70 @@ def change(d: Change, request: Request):
         d.new_password == d.confirm_password and d.new_password != d.current_password,
         "Confirm a different new password.",
     )
-    revoke(u, password_hash=strong(d.new_password))
-    Workspace(u).log("system", "password", "Password changed. Sessions revoked.")
+    return strong(d.new_password)
+
+
+@router.post("/change-password/request")
+def request_change_password(d: ChangeRequest, request: Request):
+    u = current(request)
+    throttle("change:" + u["email"], 600, 6)
+    validate_change_passwords(u, d)
+    throttle("mail:" + u["email"], 60, 2)
+    challenge = secrets.token_urlsafe(32)
+    code = f"{secrets.randbelow(1000000):06d}"
+    otp_id = f"pwd:{u['id']}"
+    record = dict(
+        _id=otp_id,
+        challenge=challenge,
+        user_id=u["id"],
+        version=u["version"],
+        expires=now() + timedelta(minutes=5),
+        attempts=0,
+        proof=otp_hash(challenge, code),
+    )
+    col("otp").replace_one({"_id": otp_id}, record, upsert=True)
+    try:
+        mail(u, code)
+    except (OSError, ValueError, smtplib.SMTPException):
+        col("otp").delete_one({"challenge": challenge})
+        raise HTTPException(
+            503, "Could not deliver a code. Check the email configuration."
+        )
+    return {"challenge": challenge, "expires_in": 300, "email": u["email"]}
+
+
+@router.post("/change-password")
+def change(d: Change, request: Request):
+    u = current(request)
+    throttle("change:" + u["email"], 600, 6)
+    new_hash = validate_change_passwords(u, d)
+    otp_id = f"pwd:{u['id']}"
+    query = {
+        "_id": otp_id,
+        "challenge": d.challenge,
+        "expires": {"$gt": now()},
+        "attempts": {"$lt": 5},
+    }
+    r = col("otp").find_one_and_update(query, {"$inc": {"attempts": 1}})
+    msg = "Code invalid or expired. Request another code."
+    check(
+        r and hmac.compare_digest(r["proof"], otp_hash(d.challenge, d.code)),
+        msg,
+        401,
+    )
+    check(
+        col("otp")
+        .delete_one(
+            {"_id": otp_id, "challenge": d.challenge, "expires": {"$gt": now()}}
+        )
+        .deleted_count,
+        msg,
+        401,
+    )
+    revoke(u, password_hash=new_hash)
+    Workspace(u).log(
+        "system", "password", "Password changed with email OTP verification. Sessions revoked."
+    )
     return {"ok": True}
 
 

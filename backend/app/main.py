@@ -101,8 +101,10 @@ async def db_error(request, exc):
 
 @app.get("/api/health")
 def health():
+    from app.services.cache import cache_status
+
     mongo().command("ping")
-    return {"status": "ok", "version": "3.1"}
+    return {"status": "ok", "version": "3.1", "cache": cache_status()}
 
 
 app.include_router(auth.router, prefix="/api")
@@ -139,5 +141,8 @@ def linked_update(request: Request, workspace: str):
         ("Bearer " + settings.bridge_secret).encode(),
     ) or not re.fullmatch(r"ws_[a-f0-9]{16}", workspace):
         raise HTTPException(403, "Private bridge only.")
+    from app.services.cache import cache_del
+
+    cache_del(workspace, "wa:chats")
     publish(workspace, "whatsapp")
     return {"ok": True}

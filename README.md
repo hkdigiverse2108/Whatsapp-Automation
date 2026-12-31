@@ -62,8 +62,8 @@ A role-based, single-origin web application for managing WhatsApp outreach, link
 | --- | --- |
 | **Frontend** | React 18, TypeScript, Vite, Tailwind CSS |
 | **UI & Charts** | Lucide React, Recharts, custom `DatePicker`, `Select`, `Modal`, `Toast`, `StatusBadge` |
-| **Backend API** | Python 3.12+, FastAPI, Uvicorn, Pydantic Settings, PyMongo, `bcrypt`, `openpyxl`, Pillow |
-| **Database** | MongoDB (Atlas or Replica Set with transactions & change streams; collections prefixed with `hk_live_`) |
+| **Backend API** | Python 3.12+, FastAPI, Uvicorn, Pydantic Settings, PyMongo, Redis (`redis`), `bcrypt`, `openpyxl`, Pillow |
+| **Database & Cache** | MongoDB (Atlas or Replica Set with `changeStream`; `hk_live_` collections) + Redis 7 (with automatic in-memory TTL fallback) |
 | **WhatsApp Bridge** | Node.js 22+, `whatsapp-web.js`, `qrcode`, Puppeteer / Chromium |
 | **Containerization** | Docker & Docker Compose (`deploy/Dockerfile`, `backend/whatsapp/Dockerfile`, `compose.yaml`) |
 
@@ -77,7 +77,7 @@ hk-connect/
 │   ├── app/
 │   │   ├── routes/             # auth, admin, contacts, campaigns, templates, reports, settings, whatsapp
 │   │   ├── schemas/            # Pydantic request/response models
-│   │   ├── services/           # access (SSE), browser_service, consent_service, contact_service
+│   │   ├── services/           # access (SSE), browser_service, cache (Redis + fallback), consent_service, contact_service
 │   │   ├── utils/              # phone normalization/masking & security helpers
 │   │   ├── check_mongo.py      # Read-only MongoDB & change-stream health check
 │   │   ├── config.py           # Environment configuration via pydantic-settings
@@ -216,6 +216,7 @@ All configuration lives in `.env` (see [`.env.example`](.env.example)):
 | `SMTP_FROM` | Verified sender email address |
 | `COOKIE_SECURE` | `false` for local `http://127.0.0.1` testing; `true` for HTTPS production |
 | `APP_PORT` | Host port mapped to the app container (default: `8000`) |
+| `REDIS_URL` | Optional Redis connection string (e.g., `redis://redis:6379/0` in Compose; falls back to in-memory TTL cache if unset) |
 
 ---
 
@@ -233,7 +234,7 @@ cd backend && python -m app.check_mongo
 
 Health endpoints:
 
-- App API: `GET http://127.0.0.1:8000/api/health` → `{"status":"ok","version":"3.1"}`
+- App API: `GET http://127.0.0.1:8000/api/health` → `{"status":"ok","version":"3.1","cache":"redis"}` (or `"memory"` when `REDIS_URL` is unset)
 - WhatsApp Bridge: `GET http://127.0.0.1:3100/health` → `{"ok":true}`
 
 ---

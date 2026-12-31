@@ -10,6 +10,10 @@ services:
       - .env
     environment:
       BRIDGE_URL: http://whatsapp:3100
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      redis:
+        condition: service_healthy
     restart: unless-stopped
     init: true
     security_opt: ["no-new-privileges:true"]
@@ -39,5 +43,16 @@ services:
       timeout: 5s
       retries: 5
       start_period: 15s
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
 volumes:
   live-linked-devices:

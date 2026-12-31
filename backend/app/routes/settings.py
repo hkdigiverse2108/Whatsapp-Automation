@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from bson import BSON
 from app.database import DATA, Workspace, uid, check, col, get_db, stamp
+from app.services.cache import cache_del, cache_del_pattern, cache_get, cache_set
 
 router = APIRouter(prefix="/api")
 DB = Depends(get_db)
@@ -58,6 +59,9 @@ def clean_logo(value: str) -> str:
 
 @router.get("/settings")
 def read(db: Workspace = DB):
+    cached = cache_get(db.ws, "settings")
+    if cached is not None:
+        return cached
     prefs = dict(db.prefs)
     if db.user.get("role") != "super_admin":
         sa = col("users").find_one({"role": "super_admin"})
@@ -66,6 +70,7 @@ def read(db: Workspace = DB):
                 prefs["app_name"] = sa["prefs"]["app_name"]
             if sa["prefs"].get("app_logo"):
                 prefs["app_logo"] = sa["prefs"]["app_logo"]
+    cache_set(db.ws, "settings", prefs, ttl=120)
     return prefs
 
 
@@ -87,6 +92,10 @@ def save(d: Prefs, db: Workspace = DB):
     with db.atomic():
         db.log("settings", "update", "Workspace preferences updated")
         result = write(db, **payload)
+    if db.user.get("role") == "super_admin":
+        cache_del_pattern(":settings")
+    else:
+        cache_del(db.ws, "settings")
     from app.services.access import publish
 
     publish(db.ws, "preferences")
@@ -98,6 +107,7 @@ def theme(d: Theme, db: Workspace = DB):
     from app.services.access import publish
 
     result = write(db, theme=d.theme)
+    cache_del(db.ws, "settings")
     publish(db.ws, "preferences")
     return result
 

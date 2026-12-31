@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     cookie_secure: bool = True
     bridge_url: str = "http://127.0.0.1:3100"
     bridge_secret: str = ""
+    redis_url: str = ""
     otp_secret: str = ""
     smtp_host: str = ""
     smtp_port: int = 587

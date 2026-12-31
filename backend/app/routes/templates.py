@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends
 from app.database import Workspace, get_db, check, search as match, stamp
 from app.schemas import TemplateCreate, TemplateUpdate
 from app.utils.security import extract_template_variables
+from app.services.cache import cache_del, cache_get, cache_set
 
 router = APIRouter(prefix="/api/templates")
 DB = Depends(get_db)
@@ -27,17 +28,25 @@ def save(db, d, key=None):
     else:
         key = db.insert("templates", v)["id"]
     db.log("template", "saved", "Saved " + d.name, template_id=key)
+    cache_del(db.ws, "templates")
     return db.one("templates", key)
 
 
 @router.get("")
 def listing(search: str = "", db: Workspace = DB):
-    return list(
+    if not search:
+        cached = cache_get(db.ws, "templates")
+        if cached is not None:
+            return cached
+    rows = list(
         db.find(
             "templates",
             match(search, "name body category header footer language status"),
         ).sort("updated_at", -1)
     )
+    if not search:
+        cache_set(db.ws, "templates", rows, ttl=60)
+    return rows
 
 
 @router.post("", status_code=201)
@@ -71,4 +80,5 @@ def delete(key: int, db: Workspace = DB):
     with db.atomic():
         db.delete("templates", dict(id=key))
         db.log("template", "deleted", "Deleted template", template_id=key)
+    cache_del(db.ws, "templates")
     return {"ok": True}

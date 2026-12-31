@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 import base64
 from app.database import get_db
 from app.services.browser_service import bridge, resolve, sync
+from app.services.cache import cache_del, cache_get, cache_set
 
 from app.utils.security import safe_filename
 
@@ -27,11 +28,16 @@ def connect(db: Session = Depends(get_db)):
 
 @router.post("/disconnect")
 def disconnect(db: Session = Depends(get_db)):
+    cache_del(db.ws, "wa:chats", "wa:contacts")
     return sync(db, "disconnect")
 
 
 @router.get("/chats")
 def chats(db: Session = Depends(get_db)):
+    raw_chats = cache_get(db.ws, "wa:chats")
+    if raw_chats is None:
+        raw_chats = bridge(db, "chats")
+        cache_set(db.ws, "wa:chats", raw_chats, ttl=8)
     flags = {x["chat"]: x for x in db.find("chatflags")}
     return [
         {
@@ -39,7 +45,7 @@ def chats(db: Session = Depends(get_db)):
             "mode": flags.get(x["id"], {}).get("mode", "Human"),
             "starred": flags.get(x["id"], {}).get("starred", False),
         }
-        for x in bridge(db, "chats")
+        for x in raw_chats
     ]
 
 
@@ -60,6 +66,7 @@ def messages(data: Chat, db: Session = Depends(get_db)):
 
 @router.post("/pin")
 def pin(data: Chat, db: Session = Depends(get_db)):
+    cache_del(db.ws, "wa:chats")
     return bridge(db, "pin", **data.model_dump())
 
 
@@ -96,12 +103,19 @@ def send(
     elif not text.strip():
         raise HTTPException(422, "Enter a message.")
     target = resolve(db, chat)
-    return bridge(db, "send", chat=target["id"], text=text.strip(), **data)
+    res = bridge(db, "send", chat=target["id"], text=text.strip(), **data)
+    cache_del(db.ws, "wa:chats")
+    return res
 
 
 @router.get("/contacts")
 def directory(db: Session = Depends(get_db)):
-    return bridge(db, "contacts")
+    cached = cache_get(db.ws, "wa:contacts")
+    if cached is not None:
+        return cached
+    data = bridge(db, "contacts")
+    cache_set(db.ws, "wa:contacts", data, ttl=60)
+    return data
 
 
 class Flag(Chat):
