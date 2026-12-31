@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
+import logoMark from "./assets/logo-mark.png";
 import { AppLayout } from "./layouts/AppLayout";
 import { ToastProvider, useToast } from "./components/ui/Toast";
 import { api, setWorkspace } from "./services/api";
@@ -265,7 +266,23 @@ const AppInner: React.FC = () => {
     setPage(target);
   };
 
-  if (!authChecked) return <div className="p-10">Opening workspace…</div>;
+  if (!authChecked)
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-[var(--bg)] text-[var(--ink)] p-6">
+        <div className="relative flex items-center justify-center w-16 h-16">
+          <span className="absolute inset-0 rounded-full border-2 border-emerald-500/20 border-t-emerald-600 animate-spin" />
+          <img
+            src={logoMark}
+            alt="HK Connect"
+            className="w-10 h-10 object-contain"
+          />
+        </div>
+        <div className="text-center">
+          <p className="text-sm font-semibold tracking-tight">{appName}</p>
+          <p className="text-xs muted mt-0.5">Opening workspace…</p>
+        </div>
+      </div>
+    );
   if (!authUser) return <AuthPage onLogin={loadBootstrap} />;
   return (
     <AppLayout
@@ -285,7 +302,13 @@ const AppInner: React.FC = () => {
       whatsappStatus={waStatus}
       appName={appName}
     >
-      <React.Suspense fallback={<div className="muted">Loading…</div>}>
+      <React.Suspense
+        fallback={
+          <div className="min-h-[260px] flex items-center justify-center">
+            <span className="w-6 h-6 rounded-full border-2 border-emerald-500/20 border-t-emerald-600 animate-spin" />
+          </div>
+        }
+      >
         {page === "help" ||
         (page === "team"
           ? authUser.role === "super_admin"

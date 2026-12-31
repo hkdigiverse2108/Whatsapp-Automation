@@ -7,6 +7,7 @@ import { Campaign } from "../types";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { EmptyState } from "../components/ui/EmptyState";
 import { Select } from "../components/ui/Select";
+import { DatePicker } from "../components/ui/DatePicker";
 
 export const ReportsPage: React.FC = () => {
   const [rows, setRows] = useState<any[]>([]);
@@ -142,25 +143,25 @@ export const ReportsPage: React.FC = () => {
               { value: "opted_out", label: "Opted Out" },
             ]}
           />
-          <input
-            type="date"
-            className="hk-input"
+          <DatePicker
             aria-label="Planned from"
+            placeholder="From date"
             max={dateTo || undefined}
             value={dateFrom}
-            onChange={(e) => {
-              setDateFrom(e.target.value);
+            allowClear
+            onChange={(val) => {
+              setDateFrom(val);
               setPage(1);
             }}
           />
-          <input
-            type="date"
-            className="hk-input"
+          <DatePicker
             aria-label="Planned through"
+            placeholder="To date"
             min={dateFrom || undefined}
             value={dateTo}
-            onChange={(e) => {
-              setDateTo(e.target.value);
+            allowClear
+            onChange={(val) => {
+              setDateTo(val);
               setPage(1);
             }}
           />

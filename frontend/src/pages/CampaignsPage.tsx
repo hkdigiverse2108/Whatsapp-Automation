@@ -3,6 +3,7 @@ import { cleanQuery, matches } from "../services/search";
 import { templateText } from "../services/templates";
 import React, { useCallback, useEffect, useState } from "react";
 import { Select } from "../components/ui/Select";
+import { DatePicker } from "../components/ui/DatePicker";
 import {
   Archive,
   CalendarClock,
@@ -636,14 +637,10 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
             </div>
             <div>
               <label className="hk-label">Start Date</label>
-              <input
-                type="date"
+              <DatePicker
                 min={today}
-                className="hk-input"
                 value={form.start_date}
-                onChange={(e) =>
-                  setForm({ ...form, start_date: e.target.value })
-                }
+                onChange={(val) => setForm({ ...form, start_date: val })}
               />
             </div>
             <div>

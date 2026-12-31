@@ -4,6 +4,7 @@ import { Avatar } from "../layouts/AppLayout";
 import { MessageSquare, Folder, Smartphone, UserPlus } from "lucide-react";
 import React, { useCallback, useEffect, useState } from "react";
 import { Select } from "../components/ui/Select";
+import { DatePicker } from "../components/ui/DatePicker";
 import {
   CheckCircle2,
   Download,
@@ -1247,13 +1248,10 @@ export const ContactsPage: React.FC<ContactsPageProps> = () => {
             </div>
             <div>
               <label className="hk-label">Consent Date</label>
-              <input
-                type="date"
-                className="hk-input"
+              <DatePicker
                 value={form.consent_date}
-                onChange={(e) =>
-                  setForm({ ...form, consent_date: e.target.value })
-                }
+                onChange={(val) => setForm({ ...form, consent_date: val })}
+                allowClear
               />
             </div>
           </div>
