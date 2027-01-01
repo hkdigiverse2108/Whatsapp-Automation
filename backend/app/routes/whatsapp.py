@@ -37,15 +37,23 @@ def chats(db: Session = Depends(get_db)):
     raw_chats = cache_get(db.ws, "wa:chats")
     if raw_chats is None:
         raw_chats = bridge(db, "chats")
-        cache_set(db.ws, "wa:chats", raw_chats, ttl=8)
-    flags = {x["chat"]: x for x in db.find("chatflags")}
+        if isinstance(raw_chats, list):
+            cache_set(db.ws, "wa:chats", raw_chats, ttl=8)
+    if not isinstance(raw_chats, list):
+        return []
+    flags = {
+        x["chat"]: x
+        for x in db.find("chatflags")
+        if isinstance(x, dict) and x.get("chat")
+    }
     return [
         {
             **x,
-            "mode": flags.get(x["id"], {}).get("mode", "Human"),
-            "starred": flags.get(x["id"], {}).get("starred", False),
+            "mode": (flags.get(x["id"]) or {}).get("mode", "Human"),
+            "starred": (flags.get(x["id"]) or {}).get("starred", False),
         }
         for x in raw_chats
+        if isinstance(x, dict) and x.get("id")
     ]
 
 
