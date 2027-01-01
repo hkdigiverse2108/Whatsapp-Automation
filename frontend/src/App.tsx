@@ -12,6 +12,7 @@ import { WhatsAppPage } from "./pages/WhatsAppPage";
 import { ContactsPage } from "./pages/ContactsPage";
 import { CampaignsPage } from "./pages/CampaignsPage";
 import { BatchesPage } from "./pages/BatchesPage";
+import { RepeatSendPage } from "./pages/RepeatSendPage";
 import { TemplatesPage } from "./pages/TemplatesPage";
 import { LogsPage } from "./pages/LogsPage";
 import { ReportsPage } from "./pages/ReportsPage";
@@ -259,7 +260,10 @@ const AppInner: React.FC = () => {
   ) => {
     if (
       authUser &&
-      target !== "team" &&
+      !(
+        (target === "team" || target === "repeat") &&
+        authUser.role === "super_admin"
+      ) &&
       !authUser.features.includes(target)
     ) {
       notify("This feature is disabled by your super admin.", "warning");
@@ -326,11 +330,14 @@ const AppInner: React.FC = () => {
           </div>
         }
       >
-        {(page === "team"
+        {(page === "team" || page === "repeat"
           ? authUser.role === "super_admin"
           : authUser.features.includes(page)) ? (
           <div key={authUser.id + "-" + authUser.revision + "-" + page} className="pageEnter">
             {page === "team" && authUser.role === "super_admin" && <TeamPage />}
+            {page === "repeat" && authUser.role === "super_admin" && (
+              <RepeatSendPage connected={Boolean(waStatus?.is_connected)} />
+            )}
             {page === "inbox" && (
               <InboxPage user={authUser} status={waStatus} />
             )}

@@ -1,13 +1,15 @@
-import base64, html, io, secrets, smtplib, ssl
+import base64, html, io, secrets, smtplib, ssl, threading, time
 from email.message import EmailMessage
 from typing import Literal
 from PIL import Image, ImageOps
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field, EmailStr
 from app.config import settings
-from app.database import Workspace, FEATURES, col, check, uid, stamp, search
+from app.database import Workspace, FEATURES, col, check, uid, stamp, search, get_db
 from app.routes.auth import strong, public, revoke, require_super_admin
+from app.routes.campaigns import media_payload
 from app.routes.templates import seed_default_templates
+from app.services.browser_service import bridge, resolve
 from app.services.cache import cache_del
 from app.utils.phone import normalize_phone
 
@@ -373,3 +375,194 @@ def set_user_templates(key: int, d: TemplateAllocation, request: Request):
 
     cache_del(ws, "templates")
     return audit(request, u, f"Templates allocated ({len(selected)} assigned)")
+
+
+class RepeatJobStart(BaseModel):
+    phone: str = Field(min_length=5, max_length=35)
+    recipient_name: str = Field(default="", max_length=120)
+    message_body: str = Field(default="", max_length=4096)
+    count: int = Field(ge=1, le=500)
+    delay_seconds: float = Field(default=1.5, ge=0.5, le=30.0)
+    media_id: int | None = None
+
+
+def _render_repeat_text(template: str, recipient_name: str, phone: str, index: int, total: int) -> str:
+    text = template or ""
+    replacements = {
+        "{{name}}": recipient_name or phone,
+        "{{phone}}": phone,
+        "{{count}}": str(index),
+        "{{index}}": str(index),
+        "{{total}}": str(total),
+    }
+    for k, v in replacements.items():
+        text = text.replace(k, v)
+    return text.strip()
+
+
+def _run_repeat_job(
+    user_doc: dict,
+    job_id: int,
+    target_id: str,
+    phone: str,
+    recipient_name: str,
+    message_body: str,
+    count: int,
+    delay_seconds: float,
+    expected_number: str | None,
+    extra: dict,
+):
+    db = Workspace(user_doc)
+    ws = db.ws
+    final_status = "completed"
+    try:
+        for i in range(1, count + 1):
+            job = col("repeat_jobs").find_one(
+                {"ws": ws, "id": job_id}, {"stop_requested": 1}
+            )
+            if not job or job.get("stop_requested"):
+                final_status = "stopped"
+                break
+
+            rendered = _render_repeat_text(
+                message_body, recipient_name, phone, i, count
+            )
+            entry = {"index": i, "status": "sent", "error": "", "at": stamp()}
+            inc_field = "sent"
+            try:
+                bridge(
+                    db,
+                    "send",
+                    chat=target_id,
+                    text=rendered,
+                    expectedNumber=expected_number,
+                    **extra,
+                )
+            except Exception as exc:
+                entry["status"] = "failed"
+                entry["error"] = str(getattr(exc, "detail", exc))[:180]
+                inc_field = "failed"
+
+            col("repeat_jobs").update_one(
+                {"ws": ws, "id": job_id},
+                {
+                    "$inc": {inc_field: 1},
+                    "$push": {"logs": entry},
+                    "$set": {"updated_at": stamp()},
+                },
+            )
+
+            if i < count:
+                slept = 0.0
+                while slept < delay_seconds:
+                    step = min(0.25, delay_seconds - slept)
+                    time.sleep(step)
+                    slept += step
+                    check_stop = col("repeat_jobs").find_one(
+                        {"ws": ws, "id": job_id}, {"stop_requested": 1}
+                    )
+                    if not check_stop or check_stop.get("stop_requested"):
+                        final_status = "stopped"
+                        break
+                if final_status == "stopped":
+                    break
+    except Exception as exc:
+        final_status = "failed"
+        col("repeat_jobs").update_one(
+            {"ws": ws, "id": job_id},
+            {"$set": {"error": str(exc)[:200], "updated_at": stamp()}},
+        )
+    finally:
+        col("repeat_jobs").update_one(
+            {"ws": ws, "id": job_id},
+            {"$set": {"status": final_status, "finished_at": stamp(), "updated_at": stamp()}},
+        )
+        final_job = col("repeat_jobs").find_one({"ws": ws, "id": job_id}) or {}
+        db.log(
+            "campaign",
+            "repeat_send",
+            f"Direct Repeat ({final_status}): {final_job.get('sent', 0)}/{count} sent to {phone}",
+        )
+
+
+@router.get("/repeat-jobs")
+def list_repeat_jobs(db: Workspace = Depends(get_db)):
+    jobs = sorted(
+        db.find("repeat_jobs"),
+        key=lambda x: x.get("id", 0),
+        reverse=True,
+    )[:20]
+    for j in jobs:
+        j["logs"] = (j.get("logs") or [])[-30:]
+    return jobs
+
+
+@router.get("/repeat-jobs/{job_id}")
+def get_repeat_job(job_id: int, db: Workspace = Depends(get_db)):
+    job = db.one("repeat_jobs", job_id)
+    return job
+
+
+@router.post("/repeat-jobs/start")
+def start_repeat_job(d: RepeatJobStart, db: Workspace = Depends(get_db)):
+    phone, _, err = normalize_phone(d.phone, None, db.prefs["default_country_code"])
+    check(phone, err)
+    check(
+        d.message_body.strip() or d.media_id,
+        "Enter a message or attach media.",
+    )
+    state = bridge(db, "status")
+    check(state.get("state") == "ready", "Link WhatsApp first.", 409)
+    target = resolve(db, phone)
+    extra = media_payload(db, d.media_id)
+
+    job_id = uid()
+    doc = {
+        "id": job_id,
+        "phone": phone,
+        "recipient_name": d.recipient_name.strip(),
+        "message_body": d.message_body.strip(),
+        "media_id": d.media_id,
+        "total": d.count,
+        "sent": 0,
+        "failed": 0,
+        "delay_seconds": d.delay_seconds,
+        "status": "running",
+        "stop_requested": False,
+        "logs": [],
+        "created_at": stamp(),
+        "updated_at": stamp(),
+        "finished_at": None,
+        "error": "",
+    }
+    db.insert("repeat_jobs", doc)
+
+    t = threading.Thread(
+        target=_run_repeat_job,
+        args=(
+            db.user,
+            job_id,
+            target["id"],
+            phone,
+            d.recipient_name.strip(),
+            d.message_body.strip(),
+            d.count,
+            d.delay_seconds,
+            state.get("number"),
+            extra,
+        ),
+        daemon=True,
+    )
+    t.start()
+    return doc
+
+
+@router.post("/repeat-jobs/{job_id}/stop")
+def stop_repeat_job(job_id: int, db: Workspace = Depends(get_db)):
+    job = db.one("repeat_jobs", job_id)
+    if job.get("status") == "running":
+        col("repeat_jobs").update_one(
+            db.scope({"id": job_id}),
+            {"$set": {"stop_requested": True, "updated_at": stamp()}},
+        )
+    return db.one("repeat_jobs", job_id)

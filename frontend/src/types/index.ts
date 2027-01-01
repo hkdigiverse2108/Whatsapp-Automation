@@ -4,6 +4,7 @@ export type PageId =
   | "contacts"
   | "campaigns"
   | "batches"
+  | "repeat"
   | "templates"
   | "logs"
   | "reports"
