@@ -73,7 +73,10 @@ def cache_get(ws: str, key: str) -> Any | None:
         if exp <= now:
             _MEM.pop(fk, None)
             return None
-        return json.loads(raw)
+        try:
+            return json.loads(raw)
+        except Exception:
+            return None
 
 
 def cache_set(ws: str, key: str, value: Any, ttl: int = 30) -> None:

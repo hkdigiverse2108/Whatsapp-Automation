@@ -19,7 +19,7 @@ def bridge(db, action, **data):
             settings.bridge_url,
             headers={"Authorization": "Bearer " + settings.bridge_secret},
             json={"workspace": db.ws, "action": action, "data": data},
-            timeout=35 if action not in ("status", "connect") else 5,
+            timeout=60 if action in ("chats", "contacts") else (35 if action not in ("status", "connect") else 5),
             trust_env=False,
         )
         if r.is_success:

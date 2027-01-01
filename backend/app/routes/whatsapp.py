@@ -36,9 +36,17 @@ def disconnect(db: Session = Depends(get_db)):
 def chats(db: Session = Depends(get_db)):
     raw_chats = cache_get(db.ws, "wa:chats")
     if raw_chats is None:
-        raw_chats = bridge(db, "chats")
-        if isinstance(raw_chats, list):
-            cache_set(db.ws, "wa:chats", raw_chats, ttl=8)
+        try:
+            raw_chats = bridge(db, "chats")
+            if isinstance(raw_chats, list):
+                cache_set(db.ws, "wa:chats", raw_chats, ttl=8)
+                cache_set(db.ws, "wa:chats:fallback", raw_chats, ttl=300)
+        except HTTPException:
+            fallback = cache_get(db.ws, "wa:chats:fallback")
+            if isinstance(fallback, list):
+                raw_chats = fallback
+            else:
+                raise
     if not isinstance(raw_chats, list):
         return []
     flags = {

@@ -119,11 +119,11 @@ function snapshot(e) {
     : { state: "offline" };
 }
 const msg = (m) => ({
-  id: m.id._serialized,
-  body: m.body || "[" + m.type + "]",
-  out: m.fromMe,
-  at: m.timestamp,
-  ack: m.ack,
+  id: m?.id?._serialized || "",
+  body: m?.body || (m?.type ? "[" + m.type + "]" : ""),
+  out: Boolean(m?.fromMe),
+  at: m?.timestamp || 0,
+  ack: m?.ack ?? 0,
 });
 const mediaCache = new Map();
 function cacheMedia(id, media) {
@@ -204,17 +204,34 @@ async function run(key, action, data = {}) {
   }
   if (action === "chats") {
     const chats = await c.getChats();
-    return chats
-      .filter((x) => !x.isGroup && /@(lid|c\.us)$/.test(x.id._serialized))
-      .map((x) => ({
-        id: x.id._serialized,
-        name: x.name || x.id.user,
-        phone: x.id.server === "c.us" ? "+" + x.id.user : "",
-        unread: x.unreadCount,
-        pinned: x.pinned,
-        at: x.timestamp,
-        last: x.lastMessage ? msg(x.lastMessage).body.slice(0, 180) : "",
-      }));
+    return (Array.isArray(chats) ? chats : [])
+      .filter(
+        (x) =>
+          x &&
+          !x.isGroup &&
+          x.id &&
+          typeof x.id._serialized === "string" &&
+          /@(lid|c\.us)$/.test(x.id._serialized),
+      )
+      .map((x) => {
+        let last = "";
+        try {
+          last = x.lastMessage
+            ? String(msg(x.lastMessage).body || "").slice(0, 180)
+            : "";
+        } catch {}
+        return {
+          id: x.id._serialized,
+          name: x.name || x.id.user || x.id._serialized,
+          phone: x.id.server === "c.us" && x.id.user ? "+" + x.id.user : "",
+          unread: Number(x.unreadCount || 0),
+          pinned: Boolean(x.pinned),
+          at: Number(x.timestamp || 0),
+          last,
+        };
+      })
+      .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.at - a.at)
+      .slice(0, 400);
   }
   let id = data.chat;
   if (/^\+?\d{8,15}$/.test(id)) {
