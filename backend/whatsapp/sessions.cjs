@@ -203,6 +203,54 @@ async function run(key, action, data = {}) {
       .sort((a, b) => a.name.localeCompare(b.name));
   }
   if (action === "chats") {
+    let list = null;
+    if (c.pupPage) {
+      try {
+        list = await c.pupPage.evaluate(() => {
+          const store = window.Store?.Chat;
+          if (!store) return null;
+          const models =
+            typeof store.getModelsArray === "function"
+              ? store.getModelsArray()
+              : store._models || [];
+          const out = [];
+          for (const chat of models) {
+            if (!chat || chat.isGroup) continue;
+            const id = chat.id?._serialized || "";
+            if (!/@(lid|c\.us)$/.test(id)) continue;
+            const user = chat.id?.user || "";
+            const server = chat.id?.server || "";
+            const lastMsg = chat.msgs?.last?.();
+            let last = "";
+            if (lastMsg) {
+              last = String(
+                lastMsg.body ||
+                  lastMsg.caption ||
+                  (lastMsg.type ? "[" + lastMsg.type + "]" : ""),
+              ).slice(0, 180);
+            }
+            out.push({
+              id,
+              name:
+                chat.formattedTitle ||
+                chat.name ||
+                chat.contact?.name ||
+                chat.contact?.pushname ||
+                user ||
+                id,
+              phone: server === "c.us" && user ? "+" + user : "",
+              unread: Number(chat.unreadCount || 0),
+              pinned: Boolean(chat.pin),
+              at: Number(chat.t || 0),
+              last,
+            });
+          }
+          out.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.at - a.at);
+          return out.slice(0, 300);
+        });
+      } catch {}
+    }
+    if (Array.isArray(list)) return list;
     const chats = await c.getChats();
     return (Array.isArray(chats) ? chats : [])
       .filter(

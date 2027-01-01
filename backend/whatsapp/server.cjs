@@ -24,11 +24,12 @@ const server = http.createServer(async (req, res) => {
     const { workspace, action, data } = JSON.parse(body);
     res.end(JSON.stringify(await run(workspace, action, data)));
   } catch (err) {
+    console.error("[bridge error]", err?.message || err);
     let reason = ["offline", "unknown", "invalid"].includes(err.message)
       ? err.message
       : "unavailable";
     res.writeHead(422);
-    res.end(JSON.stringify({ reason }));
+    res.end(JSON.stringify({ reason, detail: String(err?.message || err).slice(0, 200) }));
   }
 });
 server.listen(3100, process.env.BRIDGE_HOST || "127.0.0.1");
