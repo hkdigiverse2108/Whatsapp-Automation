@@ -39,3 +39,9 @@ for (const signal of ["SIGTERM", "SIGINT"])
     await shutdown();
     process.exit();
   });
+process.on("unhandledRejection", (err) => {
+  console.error("[bridge unhandledRejection]", err?.message || err);
+});
+process.on("uncaughtException", (err) => {
+  console.error("[bridge uncaughtException]", err?.message || err);
+});

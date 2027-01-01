@@ -79,6 +79,8 @@ def require_current_user(request: Request):
         return
     if key == "settings" and request.method == "GET":
         return
+    if key == "bot" and (db.allowed("inbox") or db.allowed("campaigns")):
+        return
     if key == "theme":
         return
     check(db.allowed(feature), "This feature is disabled by your super admin.", 403)

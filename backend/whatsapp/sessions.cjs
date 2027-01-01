@@ -117,6 +117,33 @@ async function connect(key, create = clientFor) {
   });
   c.on("disconnected", fail);
   c.on("auth_failure", fail);
+  c.on("message", async (m) => {
+    try {
+      if (entry.state !== "ready") return;
+      if (!m || m.fromMe || !m.from) return;
+      if (m.from.endsWith("@g.us") || m.from === "status@broadcast") return;
+      const body = String(m.body || "").trim();
+      if (!body) return;
+      const base = process.env.HK_EVENT_URL
+        ? process.env.HK_EVENT_URL.replace(/\/whatsapp-event.*$/, "/bot-message")
+        : `http://127.0.0.1:${process.env.APP_PORT || "8000"}/api/internal/bot-message`;
+      await fetch(base, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + (process.env.BRIDGE_SECRET || ""),
+          "X-HK-Request": "1",
+        },
+        body: JSON.stringify({
+          workspace: key,
+          event: "message",
+          from: m.from,
+          body,
+          timestamp: m.timestamp || 0,
+        }),
+      });
+    } catch {}
+  });
   if (prev) await close(prev);
   if (entry.state !== "closing") c.initialize().catch(fail);
   return snapshot(entry);

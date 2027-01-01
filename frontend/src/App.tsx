@@ -13,6 +13,7 @@ import { ContactsPage } from "./pages/ContactsPage";
 import { CampaignsPage } from "./pages/CampaignsPage";
 import { BatchesPage } from "./pages/BatchesPage";
 import { RepeatSendPage } from "./pages/RepeatSendPage";
+import { BotPage } from "./pages/BotPage";
 import { TemplatesPage } from "./pages/TemplatesPage";
 import { LogsPage } from "./pages/LogsPage";
 import { ReportsPage } from "./pages/ReportsPage";
@@ -264,6 +265,12 @@ const AppInner: React.FC = () => {
         (target === "team" || target === "repeat") &&
         authUser.role === "super_admin"
       ) &&
+      !(
+        target === "bot" &&
+        (authUser.role === "super_admin" ||
+          authUser.features.includes("inbox") ||
+          authUser.features.includes("campaigns"))
+      ) &&
       !authUser.features.includes(target)
     ) {
       notify("This feature is disabled by your super admin.", "warning");
@@ -332,12 +339,17 @@ const AppInner: React.FC = () => {
       >
         {(page === "team" || page === "repeat"
           ? authUser.role === "super_admin"
-          : authUser.features.includes(page)) ? (
+          : page === "bot"
+            ? authUser.role === "super_admin" ||
+              authUser.features.includes("inbox") ||
+              authUser.features.includes("campaigns")
+            : authUser.features.includes(page)) ? (
           <div key={authUser.id + "-" + authUser.revision + "-" + page} className="pageEnter">
             {page === "team" && authUser.role === "super_admin" && <TeamPage />}
             {page === "repeat" && authUser.role === "super_admin" && (
               <RepeatSendPage connected={Boolean(waStatus?.is_connected)} />
             )}
+            {page === "bot" && <BotPage />}
             {page === "inbox" && (
               <InboxPage user={authUser} status={waStatus} />
             )}

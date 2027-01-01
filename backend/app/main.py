@@ -11,6 +11,7 @@ from app.config import settings
 from app.routes import (
     admin,
     auth,
+    bot,
     campaigns,
     contacts,
     reports,
@@ -64,6 +65,7 @@ app = FastAPI(
 async def protect(request: Request, call_next):
     if (
         request.method not in {"GET", "HEAD", "OPTIONS"}
+        and not request.url.path.startswith("/api/internal/")
         and request.headers.get("x-hk-request") != "1"
     ):
         return JSONResponse({"detail": "Use the HK Connect application."}, 403)
@@ -109,11 +111,13 @@ def health():
 
 app.include_router(auth.router, prefix="/api")
 app.include_router(admin.router, prefix="/api")
+app.include_router(bot.internal_router)
 for module in (
     whatsapp,
     contacts,
     templates,
     campaigns,
+    bot,
     reports,
     preferences,
 ):

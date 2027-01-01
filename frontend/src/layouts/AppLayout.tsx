@@ -9,6 +9,7 @@ import {
   Megaphone,
   CalendarDays,
   Repeat,
+  Bot,
   Files,
   ChartColumn,
   Activity,
@@ -41,6 +42,7 @@ const groups: [string, [PageId, string, typeof Users][]][] = [
       ["campaigns", "Campaigns", Megaphone],
       ["batches", "Daily batches", CalendarDays],
       ["repeat", "Direct Repeat", Repeat],
+      ["bot", "Bot Flow", Bot],
       ["templates", "Templates", Files],
     ],
   ],
@@ -124,7 +126,11 @@ export function AppLayout({
   const can = (id: PageId) =>
     id === "team" || id === "repeat"
       ? user.role === "super_admin"
-      : user.features.includes(id);
+      : id === "bot"
+        ? user.role === "super_admin" ||
+          user.features.includes("inbox") ||
+          user.features.includes("campaigns")
+        : user.features.includes(id);
   const admin = user.role === "super_admin",
     nav = groups.flatMap((g) => g[1]).filter((x) => can(x[0]));
   const page = nav.find((x) => x[0] === activePage);
