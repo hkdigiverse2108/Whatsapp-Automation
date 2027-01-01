@@ -66,6 +66,7 @@ function Activity({ user }: { user: Account }) {
     [evQuery, setEvQuery] = useState(""),
     [evCat, setEvCat] = useState("all"),
     [evSev, setEvSev] = useState("all"),
+    [selectedEvent, setSelectedEvent] = useState<any>(null),
     [data, set] = useState<any>(),
     [err, error] = useState("");
   const [tick, refresh] = useState(0);
@@ -250,15 +251,101 @@ function Activity({ user }: { user: Account }) {
                     </span>
                     <span className="truncate">
                       {e.summary}
+                      {(e.details?.recipient_name || e.details?.phone) && (
+                        <span className="muted">
+                          {" · "}
+                          {[e.details?.recipient_name, e.details?.phone]
+                            .filter(Boolean)
+                            .join(" (") +
+                            (e.details?.recipient_name && e.details?.phone
+                              ? ")"
+                              : "")}
+                        </span>
+                      )}
                       {e.details?.features &&
                         " · " + e.details.features.join(", ")}
                     </span>
                   </div>
-                  <span className="muted shrink-0">{date(e.created_at)}</span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {(e.details?.message_text ||
+                      e.details?.phone ||
+                      e.details?.recipient_name) && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedEvent(e)}
+                        className="hk-btn-secondary !py-1 !px-2.5 text-[11px]"
+                        title="View recipient and sent message"
+                      >
+                        View
+                      </button>
+                    )}
+                    <span className="muted">{date(e.created_at)}</span>
+                  </div>
                 </div>
               ))}
             </div>
           )}
+
+          <Modal
+            open={Boolean(selectedEvent)}
+            onClose={() => setSelectedEvent(null)}
+            title="Message Activity Details"
+            subtitle={selectedEvent ? selectedEvent.summary : ""}
+            maxWidth="max-w-lg"
+          >
+            {selectedEvent && (
+              <div className="space-y-4 text-sm">
+                <div className="grid grid-cols-2 gap-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 p-3.5 border border-slate-200 dark:border-slate-800">
+                  <div>
+                    <div className="text-[11px] uppercase tracking-wide muted font-semibold">
+                      Recipient Name
+                    </div>
+                    <div className="font-medium mt-0.5">
+                      {selectedEvent.details?.recipient_name || "—"}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] uppercase tracking-wide muted font-semibold">
+                      Mobile Number
+                    </div>
+                    <div className="font-mono font-medium mt-0.5">
+                      {selectedEvent.details?.phone || "—"}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] uppercase tracking-wide muted font-semibold">
+                      Status
+                    </div>
+                    <div className="mt-0.5">{selectedEvent.action || "—"}</div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] uppercase tracking-wide muted font-semibold">
+                      Sent At
+                    </div>
+                    <div className="mt-0.5">{date(selectedEvent.created_at)}</div>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="hk-label">Message Sent</div>
+                  <div className="rounded-xl bg-[#e7f8ee] dark:bg-[#0f2c27] p-3.5 border border-[#25D366]/30 whitespace-pre-wrap text-sm">
+                    {selectedEvent.details?.message_text ||
+                      "No message text recorded."}
+                  </div>
+                </div>
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedEvent(null)}
+                    className="hk-btn-secondary"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+            )}
+          </Modal>
         </div>
       ) : (
         <>
@@ -333,36 +420,75 @@ function Activity({ user }: { user: Account }) {
       ) : (
         c && (
           <>
-            <div className="planCard">
-              <h2 className="font-semibold">
-                {c.name} · {c.status}
-              </h2>
-              <div className="text-xs mt-1">
-                {c.created_by} · {c.creator_email} · {date(c.created_at)}
-              </div>
-              <p>
-                {c.client_name} {c.campaign_type} · {c.audience} ·{" "}
-                {c.start_date} to {c.estimated_completion_date} ·{" "}
-                {c.daily_limit}/day {c.skip_weekends ? "· weekdays" : ""}
-              </p>
-              <p>
-                {c.total_contacts} contacts · {c.excluded_contacts} excluded ·{" "}
-                {c.completed_batches}/{c.total_batches} batches complete
-              </p>
-              <p>
-                {c.confirmed_sent} sent · {c.failed} failed ·{" "}
-                {c.pending_contacts} pending · {c.needs_review} to review ·{" "}
-                {c.skipped} skipped · {c.opted_out} opted out
-              </p>
-              <details>
-                <summary>Message · {c.message_version.template_name}</summary>
-                <p className="whitespace-pre-wrap break-words">
-                  {c.message_version.body}
-                  {c.message_version.include_opt_out
-                    ? "\n" + c.message_version.opt_out_text
-                    : ""}
+            <div className="grid grid-cols-1 lg:grid-cols-[1.25fr_1fr] gap-4 items-start">
+              <div className="planCard min-w-0">
+                <h2 className="font-semibold">
+                  {c.name} · {c.status}
+                </h2>
+                <div className="text-xs mt-1">
+                  {c.created_by} · {c.creator_email} · {date(c.created_at)}
+                </div>
+                <p>
+                  {c.client_name} {c.campaign_type} · {c.audience} ·{" "}
+                  {c.start_date} to {c.estimated_completion_date} ·{" "}
+                  {c.daily_limit}/day {c.skip_weekends ? "· weekdays" : ""}
                 </p>
-              </details>
+                <p>
+                  {c.total_contacts} contacts · {c.excluded_contacts} excluded ·{" "}
+                  {c.completed_batches}/{c.total_batches} batches complete
+                </p>
+                <p>
+                  {c.confirmed_sent} sent · {c.failed} failed ·{" "}
+                  {c.pending_contacts} pending · {c.needs_review} to review ·{" "}
+                  {c.skipped} skipped · {c.opted_out} opted out
+                </p>
+                <details>
+                  <summary>Message · {c.message_version.template_name}</summary>
+                  <p className="whitespace-pre-wrap break-words">
+                    {c.message_version.body}
+                    {c.message_version.include_opt_out
+                      ? "\n" + c.message_version.opt_out_text
+                      : ""}
+                  </p>
+                </details>
+              </div>
+
+              <div className="min-w-0">
+                <div className="phoneMock mx-auto">
+                  <div className="phoneStatus">
+                    <span>WhatsApp Live</span>
+                    <span>▮▮▮ ▰ 100%</span>
+                  </div>
+                  <div className="phoneHead row">
+                    <span>WA</span>
+                    <div className="truncate">
+                      <b>{c.client_name || c.name || "Campaign"}</b>
+                      <small>
+                        {c.message_version?.template_name || "Sent Message"}
+                      </small>
+                    </div>
+                  </div>
+                  <div className="wall screen">
+                    <div className="preview wall">
+                      <div className="bubble max-w-full overflow-hidden">
+                        {c.message_version?.media_filename && (
+                          <b
+                            className="block truncate max-w-full"
+                            title={c.message_version.media_filename}
+                          >
+                            📎 {c.message_version.media_filename}
+                          </b>
+                        )}
+                        <p>{c.message_version?.body || "No message text."}</p>
+                        {c.message_version?.include_opt_out &&
+                          c.message_version?.opt_out_text && (
+                            <small>{c.message_version.opt_out_text}</small>
+                          )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
             <select
               className="hk-input"

@@ -562,6 +562,9 @@ def record(db, r, status, reason="", notes="", **more):
         campaign_id=r["campaign_id"],
         batch_id=r["batch_id"],
         row_id=r["id"],
+        recipient_name=r.get("name") or "",
+        phone=r.get("phone") or "",
+        message_text=r.get("rendered_message") or "",
     )
 
 

@@ -269,6 +269,30 @@ def activity(key: int, query: str = "", page: int = 1, status: str = ""):
     q = search(query, "name client_name campaign_type")
     if status:
         q["status"] = status
+    events = list(db.find("logs").sort("created_at", -1).limit(200))
+    row_ids = [
+        e.get("details", {}).get("row_id")
+        for e in events
+        if e.get("details", {}).get("row_id")
+        and not e.get("details", {}).get("message_text")
+    ]
+    row_map = {}
+    if row_ids:
+        for r in db.find(
+            "rows",
+            {"id": {"$in": list(set(row_ids))}},
+            {"id": 1, "name": 1, "phone": 1, "rendered_message": 1},
+        ):
+            row_map[r["id"]] = r
+    for e in events:
+        det = e.get("details") or {}
+        rid = det.get("row_id")
+        if rid and rid in row_map:
+            r = row_map[rid]
+            det.setdefault("recipient_name", r.get("name") or "")
+            det.setdefault("phone", r.get("phone") or "")
+            det.setdefault("message_text", r.get("rendered_message") or "")
+            e["details"] = det
     return dict(
         campaigns=list(
             db.find("campaigns", q)
@@ -277,7 +301,7 @@ def activity(key: int, query: str = "", page: int = 1, status: str = ""):
             .limit(20)
         ),
         total=db.count("campaigns", q),
-        events=list(db.find("logs").sort("created_at", -1).limit(200)),
+        events=events,
     )
 
 
