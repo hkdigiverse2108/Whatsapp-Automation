@@ -8,13 +8,16 @@ import {
   Archive,
   CalendarDays,
   CalendarClock,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Copy,
   FileText,
   Filter,
   List,
   Megaphone,
+  MessageSquare,
   Paperclip,
   Pause,
   Pencil,
@@ -60,11 +63,11 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
   const { notify } = useToast();
   const [q, query] = useState(""),
     [statusFilter, setStatusFilter] = useState(""),
-    [viewMode, setViewMode] = useState<"list" | "calendar">("list"),
-    [calMonth, setCalMonth] = useState(() => {
-      const d = new Date();
-      return new Date(d.getFullYear(), d.getMonth(), 1);
-    }),
+    [viewMode, setViewMode] = useState<"list" | "month" | "week" | "day">(
+      "list",
+    ),
+    [calDate, setCalDate] = useState(() => new Date()),
+    [expandedCalDays, setExpandedCalDays] = useState<Set<string>>(new Set()),
     [calBatches, setCalBatches] = useState<BatchSummary[]>([]),
     [testPhone, setTestPhone] = useState(""),
     [testSending, setTestSending] = useState(false),
@@ -454,10 +457,12 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
           <div className="inline-flex rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 p-1">
             {(
               [
-                ["list", "List", List],
-                ["calendar", "Calendar", CalendarDays],
+                ["month", "Month"],
+                ["week", "Week"],
+                ["day", "Day"],
+                ["list", "List"],
               ] as const
-            ).map(([mode, label, Icon]) => (
+            ).map(([mode, label]) => (
               <button
                 key={mode}
                 type="button"
@@ -465,10 +470,11 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
                   viewMode === mode
                     ? "bg-[#075E54] text-white shadow-sm"
-                    : "text-slate-600 dark:text-slate-300"
+                    : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
                 }`}
               >
-                <Icon size={14} />
+                {mode === "list" && <List size={13} />}
+                {mode === "month" && <CalendarDays size={13} />}
                 {label}
               </button>
             ))}
@@ -554,113 +560,348 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
       {campaigns.length > 0 && !visibleCampaigns.length && (
         <p>No matching campaigns.</p>
       )}
-      {viewMode === "calendar" ? (
+      {viewMode !== "list" ? (
         (() => {
-          const y = calMonth.getFullYear();
-          const m = calMonth.getMonth();
-          const firstDay = new Date(y, m, 1).getDay();
-          const daysInMonth = new Date(y, m + 1, 0).getDate();
-          const todayStr = new Date().toISOString().slice(0, 10);
-          const cells: (number | null)[] = [
-            ...Array(firstDay).fill(null),
-            ...Array.from({ length: daysInMonth }, (_, i) => i + 1),
-          ];
-          while (cells.length % 7 !== 0) cells.push(null);
-          return (
-            <div className="hk-card p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="text-base font-semibold">
-                  {calMonth.toLocaleString("en-US", {
-                    month: "long",
+          const toIso = (d: Date) =>
+            `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+          const todayStr = toIso(new Date());
+          const visibleIds = new Set(visibleCampaigns.map((c) => c.id));
+          const filteredBatches = calBatches.filter((b) =>
+            visibleIds.has(b.campaign_id),
+          );
+          const campMap = new Map(campaigns.map((c) => [c.id, c]));
+
+          const stepDate = (dir: -1 | 1) => {
+            const d = new Date(calDate);
+            if (viewMode === "month") d.setMonth(d.getMonth() + dir, 1);
+            else if (viewMode === "week") d.setDate(d.getDate() + dir * 7);
+            else d.setDate(d.getDate() + dir);
+            setCalDate(d);
+          };
+
+          const mondayOf = (d: Date) => {
+            const copy = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+            const dow = (copy.getDay() + 6) % 7;
+            copy.setDate(copy.getDate() - dow);
+            return copy;
+          };
+
+          const y = calDate.getFullYear();
+          const m = calDate.getMonth();
+          const firstOfMonth = new Date(y, m, 1);
+          const gridStart = mondayOf(firstOfMonth);
+          const monthCells = Array.from({ length: 42 }, (_, i) => {
+            const d = new Date(gridStart);
+            d.setDate(gridStart.getDate() + i);
+            return d;
+          });
+          // Trim last row if completely in next month
+          const lastWeek = monthCells.slice(35);
+          const cells = lastWeek.every((d) => d.getMonth() !== m)
+            ? monthCells.slice(0, 35)
+            : monthCells;
+
+          const weekStart = mondayOf(calDate);
+          const weekCells = Array.from({ length: 7 }, (_, i) => {
+            const d = new Date(weekStart);
+            d.setDate(weekStart.getDate() + i);
+            return d;
+          });
+
+          const headerLabel =
+            viewMode === "month"
+              ? calDate.toLocaleDateString("en-US", {
+                  month: "long",
+                  year: "numeric",
+                })
+              : viewMode === "week"
+                ? `${weekCells[0].toLocaleDateString("en-US", { month: "short", day: "numeric" })} – ${weekCells[6].toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`
+                : calDate.toLocaleDateString("en-US", {
+                    weekday: "short",
+                    month: "short",
+                    day: "numeric",
                     year: "numeric",
-                  })}
-                </h2>
+                  });
+
+          const openForDate = (iso: string) => {
+            setStep(1);
+            setWizardOpen(true);
+            setForm((prev) => ({
+              ...prev,
+              start_date: iso,
+              group_id:
+                prev.group_id || (groups[0] ? String(groups[0].id) : ""),
+            }));
+          };
+
+          const renderBatchCard = (b: BatchSummary, compact = true) => {
+            const camp = campMap.get(b.campaign_id);
+            const done = b.status === "completed";
+            const paused = b.status === "paused";
+            const borderCls = done
+              ? "border-emerald-500/80 bg-emerald-50/40 dark:bg-emerald-950/25"
+              : paused
+                ? "border-amber-400/80 bg-amber-50/40 dark:bg-amber-950/20"
+                : "border-[#128C7E]/70 bg-white dark:bg-slate-900";
+            return (
+              <div
+                key={b.id}
+                className={`group relative rounded-xl border ${borderCls} p-2 transition shadow-sm hover:shadow-md`}
+              >
+                <span
+                  className={`absolute -top-1.5 -left-1.5 w-4 h-4 rounded-full flex items-center justify-center text-white shadow ${
+                    done
+                      ? "bg-emerald-500"
+                      : paused
+                        ? "bg-amber-500"
+                        : "bg-[#128C7E]"
+                  }`}
+                >
+                  {done ? (
+                    <CheckCircle2 size={10} />
+                  ) : paused ? (
+                    <Pause size={9} />
+                  ) : (
+                    <Clock size={9} />
+                  )}
+                </span>
+
+                <div className="flex items-center justify-between gap-1 pl-1">
+                  <div className="flex items-center gap-1 min-w-0">
+                    <span className="text-[10px] font-bold text-slate-700 dark:text-slate-200">
+                      Day {b.day_number}
+                    </span>
+                    <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 truncate">
+                      {b.send_mode === "auto" ? "Auto" : "Manual"}
+                    </span>
+                  </div>
+                  <span
+                    className="w-4 h-4 rounded bg-[#25D366]/15 text-[#075E54] dark:text-[#25D366] flex items-center justify-center shrink-0"
+                    title="WhatsApp Campaign"
+                  >
+                    <MessageSquare size={10} />
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    features.includes("batches") &&
+                    onNavigate("batches", {
+                      campaignId: b.campaign_id,
+                      batchId: b.id,
+                    })
+                  }
+                  className="w-full text-left mt-1"
+                >
+                  <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                    {b.campaign_name}
+                  </div>
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                    {b.total_contacts} contacts · {b.confirmed_sent} sent
+                    {!compact && ` · ${b.progress_pct}%`}
+                  </div>
+                </button>
+              </div>
+            );
+          };
+
+          return (
+            <div className="hk-card overflow-hidden">
+              {/* Calendar Toolbar */}
+              <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50">
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    className="hk-btn-secondary px-2.5 py-1.5"
-                    onClick={() => setCalMonth(new Date(y, m - 1, 1))}
+                    className="hk-btn-secondary px-2 py-1.5"
+                    onClick={() => stepDate(-1)}
+                    aria-label="Previous"
                   >
                     <ChevronLeft size={16} />
                   </button>
                   <button
                     type="button"
-                    className="hk-btn-secondary px-3 py-1.5 text-xs"
-                    onClick={() => {
-                      const d = new Date();
-                      setCalMonth(new Date(d.getFullYear(), d.getMonth(), 1));
-                    }}
-                  >
-                    Today
-                  </button>
-                  <button
-                    type="button"
-                    className="hk-btn-secondary px-2.5 py-1.5"
-                    onClick={() => setCalMonth(new Date(y, m + 1, 1))}
+                    className="hk-btn-secondary px-2 py-1.5"
+                    onClick={() => stepDate(1)}
+                    aria-label="Next"
                   >
                     <ChevronRight size={16} />
                   </button>
-                </div>
-              </div>
-              <div className="grid grid-cols-7 gap-2 text-center text-xs font-semibold text-slate-500">
-                {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
-                  <div key={d} className="py-1">
-                    {d}
+                  <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-semibold">
+                    <CalendarDays size={15} className="text-[#128C7E]" />
+                    <span>{headerLabel}</span>
                   </div>
-                ))}
+                  <button
+                    type="button"
+                    className="hk-btn-secondary px-3 py-1.5 text-xs"
+                    onClick={() => setCalDate(new Date())}
+                  >
+                    Today
+                  </button>
+                </div>
+                <span className="text-xs text-slate-500">
+                  {filteredBatches.length} scheduled batch
+                  {filteredBatches.length === 1 ? "" : "es"}
+                </span>
               </div>
-              <div className="grid grid-cols-7 gap-2">
-                {cells.map((dayNum, idx) => {
-                  if (!dayNum) {
-                    return (
-                      <div
-                        key={`empty-${idx}`}
-                        className="min-h-[86px] rounded-xl bg-slate-50/50 dark:bg-slate-900/30"
-                      />
-                    );
-                  }
-                  const iso = `${y}-${String(m + 1).padStart(2, "0")}-${String(dayNum).padStart(2, "0")}`;
-                  const dayBatches = calBatches.filter(
+
+              {viewMode === "day" ? (
+                (() => {
+                  const iso = toIso(calDate);
+                  const dayBatches = filteredBatches.filter(
                     (b) => b.planned_date === iso,
                   );
-                  const isToday = iso === todayStr;
+                  const isPast = iso < todayStr;
                   return (
-                    <div
-                      key={iso}
-                      className={`min-h-[86px] rounded-xl border p-2 flex flex-col gap-1 ${
-                        isToday
-                          ? "border-[#128C7E] bg-emerald-50/50 dark:bg-emerald-950/20"
-                          : "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/40"
-                      }`}
-                    >
-                      <span
-                        className={`text-xs font-semibold ${isToday ? "text-[#075E54] dark:text-[#25D366]" : "text-slate-600 dark:text-slate-400"}`}
-                      >
-                        {dayNum}
-                      </span>
-                      <div className="space-y-1 overflow-y-auto max-h-16">
-                        {dayBatches.map((b) => (
+                    <div className="p-5 space-y-4">
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <h3 className="text-base font-semibold">
+                            {calDate.toLocaleDateString("en-US", {
+                              weekday: "long",
+                              month: "long",
+                              day: "numeric",
+                              year: "numeric",
+                            })}
+                          </h3>
+                          <p className="text-xs text-slate-500">
+                            {dayBatches.length} batch
+                            {dayBatches.length === 1 ? "" : "es"} planned for
+                            this day
+                          </p>
+                        </div>
+                        {!isPast && features.includes("contacts") && (
                           <button
-                            key={b.id}
                             type="button"
-                            onClick={() =>
-                              features.includes("batches") &&
-                              onNavigate("batches", {
-                                campaignId: b.campaign_id,
-                                batchId: b.id,
-                              })
-                            }
-                            className="w-full text-left px-1.5 py-0.5 rounded bg-[#075E54]/10 dark:bg-[#128C7E]/25 text-[#075E54] dark:text-[#25D366] text-[10px] font-medium truncate hover:opacity-80"
-                            title={`${b.campaign_name} · Day ${b.day_number} (${b.total_contacts} contacts)`}
+                            onClick={() => openForDate(iso)}
+                            className="hk-btn-primary text-xs"
                           >
-                            {b.campaign_name} · D{b.day_number}
+                            <Plus size={14} />
+                            Schedule Campaign
                           </button>
-                        ))}
+                        )}
                       </div>
+                      {dayBatches.length === 0 ? (
+                        <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 p-8 text-center text-sm text-slate-500">
+                          No batches scheduled for this date.
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                          {dayBatches.map((b) => renderBatchCard(b, false))}
+                        </div>
+                      )}
                     </div>
                   );
-                })}
-              </div>
+                })()
+              ) : (
+                <>
+                  {/* Mon - Sun Header */}
+                  <div className="grid grid-cols-7 border-b border-slate-200 dark:border-slate-800 text-center text-xs font-semibold text-slate-500 bg-slate-50/40 dark:bg-slate-900/30">
+                    {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(
+                      (d) => (
+                        <div
+                          key={d}
+                          className="py-2 border-r last:border-r-0 border-slate-200 dark:border-slate-800"
+                        >
+                          {d}
+                        </div>
+                      ),
+                    )}
+                  </div>
+
+                  {/* Month or Week Grid */}
+                  <div className="grid grid-cols-7">
+                    {(viewMode === "week" ? weekCells : cells).map((d) => {
+                      const iso = toIso(d);
+                      const isToday = iso === todayStr;
+                      const isPast = iso < todayStr;
+                      const inMonth =
+                        viewMode === "week" || d.getMonth() === m;
+                      const dayBatches = filteredBatches.filter(
+                        (b) => b.planned_date === iso,
+                      );
+                      const isExpanded =
+                        viewMode === "week" || expandedCalDays.has(iso);
+                      const limit = isExpanded ? dayBatches.length : 2;
+                      const shown = dayBatches.slice(0, limit);
+                      const extra = dayBatches.length - shown.length;
+
+                      return (
+                        <div
+                          key={iso}
+                          style={
+                            isPast
+                              ? {
+                                  backgroundImage:
+                                    "repeating-linear-gradient(-45deg, transparent, transparent 6px, rgba(148,163,184,0.08) 6px, rgba(148,163,184,0.08) 12px)",
+                                }
+                              : undefined
+                          }
+                          className={`${
+                            viewMode === "week"
+                              ? "min-h-[340px]"
+                              : "min-h-[132px]"
+                          } border-b border-r border-slate-200 dark:border-slate-800 p-2 flex flex-col gap-1.5 relative ${
+                            isToday
+                              ? "ring-2 ring-inset ring-amber-400/90 bg-amber-50/30 dark:bg-amber-950/10"
+                              : !inMonth
+                                ? "bg-slate-50/60 dark:bg-slate-950/40 opacity-60"
+                                : "bg-white dark:bg-[#111A2E]"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span
+                              className={`text-xs font-semibold inline-flex items-center justify-center ${
+                                isToday
+                                  ? "w-6 h-6 rounded-full bg-amber-400 text-slate-900 font-bold"
+                                  : "text-slate-700 dark:text-slate-300"
+                              }`}
+                            >
+                              {d.getDate()}
+                            </span>
+                            {!isPast && features.includes("contacts") && (
+                              <button
+                                type="button"
+                                title={`Schedule campaign on ${iso}`}
+                                onClick={() => openForDate(iso)}
+                                className="w-5 h-5 rounded-md border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-[#075E54] hover:border-[#128C7E] flex items-center justify-center transition"
+                              >
+                                <Plus size={12} />
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="space-y-1.5 flex-1">
+                            {shown.map((b) =>
+                              renderBatchCard(b, viewMode === "month"),
+                            )}
+                          </div>
+
+                          {(extra > 0 ||
+                            (viewMode === "month" &&
+                              isExpanded &&
+                              dayBatches.length > 2)) && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedCalDays((prev) => {
+                                  const next = new Set(prev);
+                                  if (next.has(iso)) next.delete(iso);
+                                  else next.add(iso);
+                                  return next;
+                                })
+                              }
+                              className="text-[11px] font-semibold text-slate-500 hover:text-[#075E54] dark:hover:text-[#25D366] text-left px-1 pt-0.5"
+                            >
+                              {extra > 0 ? `+${extra} more` : "Show less"}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
             </div>
           );
         })()
@@ -683,57 +924,57 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
           />
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 max-h-[calc(100vh-340px)] overflow-y-auto pr-1">
+        <div className="grid grid-cols-1 gap-4 max-h-[calc(100vh-340px)] overflow-y-auto pr-1">
           {visibleCampaigns.map((c) => (
             <div
               key={c.id}
-              className="hk-card p-5 flex flex-col justify-between gap-4"
+              className="hk-card px-5 py-6 sm:px-7 sm:py-7 min-h-[116px] flex flex-col xl:flex-row xl:items-center justify-between gap-5 hover:border-[#128C7E]/40 transition"
             >
-              <div>
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <h3 className="font-semibold text-base truncate">
-                        {c.name}
-                      </h3>
-                      <StatusBadge status={c.status} />
-                    </div>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      {c.client_name ? `${c.client_name} • ` : ""}
-                      {c.campaign_type} • Starts {c.start_date} • Est. End{" "}
-                      {c.estimated_completion_date}
-                    </p>
-                  </div>
+              <div className="min-w-0 xl:w-[30%]">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="font-semibold text-base truncate">
+                    {c.name}
+                  </h3>
+                  <StatusBadge status={c.status} />
                 </div>
+                <p className="text-xs text-slate-500 mt-1.5 truncate">
+                  {c.client_name ? `${c.client_name} • ` : ""}
+                  {c.campaign_type} • Starts {c.start_date} • Est. End{" "}
+                  {c.estimated_completion_date}
+                </p>
+              </div>
 
-                <div className="grid grid-cols-4 gap-2 mt-4">
-                  <div className="rounded-xl bg-slate-50 dark:bg-slate-900 p-2.5">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-4 xl:flex-1 xl:justify-center">
+                <div className="grid grid-cols-4 gap-2.5 sm:min-w-[360px]">
+                  <div className="rounded-xl bg-slate-50 dark:bg-slate-900 px-3.5 py-2.5">
                     <div className="text-[11px] text-slate-500">Eligible</div>
-                    <div className="font-bold text-sm">
+                    <div className="font-bold text-sm mt-0.5">
                       {c.eligible_contacts}
                     </div>
                   </div>
-                  <div className="rounded-xl bg-slate-50 dark:bg-slate-900 p-2.5">
+                  <div className="rounded-xl bg-slate-50 dark:bg-slate-900 px-3.5 py-2.5">
                     <div className="text-[11px] text-slate-500">
                       Daily Limit
                     </div>
-                    <div className="font-bold text-sm">{c.daily_limit}</div>
+                    <div className="font-bold text-sm mt-0.5">
+                      {c.daily_limit}
+                    </div>
                   </div>
-                  <div className="rounded-xl bg-slate-50 dark:bg-slate-900 p-2.5">
+                  <div className="rounded-xl bg-slate-50 dark:bg-slate-900 px-3.5 py-2.5">
                     <div className="text-[11px] text-slate-500">Batches</div>
-                    <div className="font-bold text-sm">
+                    <div className="font-bold text-sm mt-0.5">
                       {c.completed_batches}/{c.total_batches}
                     </div>
                   </div>
-                  <div className="rounded-xl bg-slate-50 dark:bg-slate-900 p-2.5">
+                  <div className="rounded-xl bg-slate-50 dark:bg-slate-900 px-3.5 py-2.5">
                     <div className="text-[11px] text-slate-500">Sent</div>
-                    <div className="font-bold text-sm text-[#25D366]">
+                    <div className="font-bold text-sm text-[#25D366] mt-0.5">
                       {c.confirmed_sent}
                     </div>
                   </div>
                 </div>
 
-                <div className="mt-4">
+                <div className="sm:w-40 shrink-0">
                   <div className="flex justify-between text-xs mb-1">
                     <span className="text-slate-500">Progress</span>
                     <span className="font-medium">{c.progress_pct}%</span>
@@ -747,7 +988,7 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+              <div className="flex flex-wrap items-center justify-between xl:justify-end gap-2 pt-3 xl:pt-0 border-t xl:border-t-0 border-slate-100 dark:border-slate-800 shrink-0">
                 <button
                   type="button"
                   disabled={!features.includes("batches")}

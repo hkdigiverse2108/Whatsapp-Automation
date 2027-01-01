@@ -306,9 +306,18 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             <label className="hk-label">Theme</label>
             <Select
               value={form.theme}
-              onChange={(val) =>
-                setForm({ ...form, theme: val as "light" | "dark" })
-              }
+              onChange={(val) => {
+                const next = val as "light" | "dark";
+                setForm({ ...form, theme: next });
+                document.documentElement.classList.toggle(
+                  "dark",
+                  next === "dark",
+                );
+                void api
+                  .put("/theme", { theme: next })
+                  .then(() => onSettingsChanged())
+                  .catch(() => {});
+              }}
               options={[
                 { value: "light", label: "Light Mode" },
                 { value: "dark", label: "Dark Mode" },

@@ -263,71 +263,136 @@ export function TemplatesPage() {
             (Math.min(page, pages) - 1) * size,
             Math.min(page, pages) * size,
           )
-          .map((t) => (
-            <article
-              className={"hk-card template " + (list ? "listed" : "")}
-              key={t.id}
-            >
-              <div className="row items-start justify-between">
+          .map((t) =>
+            list ? (
+              <article
+                className="hk-card p-4 sm:px-5 sm:py-4 grid grid-cols-1 lg:grid-cols-[240px_105px_1fr_auto] items-center gap-3 sm:gap-4 hover:border-[#128C7E]/40 transition"
+                key={t.id}
+              >
                 <div className="min-w-0">
-                  <h3 className="font-semibold truncate">{t.name}</h3>
-                  <div className="row mt-2">
+                  <h3 className="font-semibold text-sm truncate">{t.name}</h3>
+                  <div className="flex items-center gap-2 mt-1.5">
                     <span className={"pill " + colors[t.category]}>
                       {t.category}
                     </span>
                     <small className="muted">{t.language}</small>
                   </div>
                 </div>
-                <span className={"pill " + colors[t.status]}>
-                  {t.status === "Ready" && <CheckCircle2 size={13} />}
-                  {t.status}
-                </span>
-              </div>
-              {list ? (
-                <p className="muted truncate flex-1">{t.body}</p>
-              ) : (
+
+                <div className="flex items-center">
+                  <span className={"pill " + colors[t.status]}>
+                    {t.status === "Ready" && <CheckCircle2 size={13} />}
+                    {t.status}
+                  </span>
+                </div>
+
+                <div className="min-w-0">
+                  {t.header && (
+                    <div className="text-xs font-semibold text-slate-700 dark:text-slate-200 truncate mb-0.5">
+                      {t.header}
+                    </div>
+                  )}
+                  <p className="muted text-xs line-clamp-2 leading-relaxed">
+                    {t.body}
+                  </p>
+                </div>
+
+                <footer className="flex items-center justify-between lg:justify-end gap-1.5 pt-2 lg:pt-0 border-t lg:border-t-0 border-slate-100 dark:border-slate-800 shrink-0">
+                  <small className="muted mr-2">
+                    {t.variables_used.length}{" "}
+                    {t.variables_used.length === 1 ? "variable" : "variables"}
+                  </small>
+                  <button
+                    className="icon"
+                    title="Export template"
+                    onClick={() => download([t])}
+                  >
+                    <Download size={16} />
+                  </button>
+                  <button
+                    className="icon"
+                    title="Duplicate"
+                    onClick={() =>
+                      save(() => api.post("/templates/" + t.id + "/duplicate"))
+                    }
+                  >
+                    <Copy size={16} />
+                  </button>
+                  <button
+                    className="icon"
+                    title="Edit template"
+                    onClick={() => show(t)}
+                  >
+                    <Pencil size={16} />
+                  </button>
+                  <button
+                    className="icon danger"
+                    title="Delete template"
+                    onClick={() => setDeleteTarget(t)}
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                </footer>
+              </article>
+            ) : (
+              <article className="hk-card template" key={t.id}>
+                <div className="row items-start justify-between">
+                  <div className="min-w-0">
+                    <h3 className="font-semibold truncate">{t.name}</h3>
+                    <div className="row mt-2">
+                      <span className={"pill " + colors[t.category]}>
+                        {t.category}
+                      </span>
+                      <small className="muted">{t.language}</small>
+                    </div>
+                  </div>
+                  <span className={"pill " + colors[t.status]}>
+                    {t.status === "Ready" && <CheckCircle2 size={13} />}
+                    {t.status}
+                  </span>
+                </div>
                 <div className="tplCenter">
                   <Preview item={t} />
                 </div>
-              )}
-              <footer className="row">
-                <small className="muted mr-auto">
-                  {t.variables_used.length}{" "}
-                  {t.variables_used.length === 1 ? "variable" : "variables"}
-                </small>
-                <button
-                  className="icon"
-                  title="Export template"
-                  onClick={() => download([t])}
-                >
-                  <Download size={16} />
-                </button>
-                <button
-                  className="icon"
-                  title="Duplicate"
-                  onClick={() =>
-                    save(() => api.post("/templates/" + t.id + "/duplicate"))
-                  }
-                >
-                  <Copy size={16} />
-                </button>
-                <button
-                  className="icon"
-                  title="Edit template"
-                  onClick={() => show(t)}
-                >
-                  <Pencil size={16} />
-                </button>
-                <button
-                  className="icon danger"
-                  title="Delete template"
-                  onClick={() => setDeleteTarget(t)}
-                >
-                  <Trash2 size={16} />
-                </button>
-              </footer>
-            </article>
-          ))}
+                <footer className="row">
+                  <small className="muted mr-auto">
+                    {t.variables_used.length}{" "}
+                    {t.variables_used.length === 1 ? "variable" : "variables"}
+                  </small>
+                  <button
+                    className="icon"
+                    title="Export template"
+                    onClick={() => download([t])}
+                  >
+                    <Download size={16} />
+                  </button>
+                  <button
+                    className="icon"
+                    title="Duplicate"
+                    onClick={() =>
+                      save(() => api.post("/templates/" + t.id + "/duplicate"))
+                    }
+                  >
+                    <Copy size={16} />
+                  </button>
+                  <button
+                    className="icon"
+                    title="Edit template"
+                    onClick={() => show(t)}
+                  >
+                    <Pencil size={16} />
+                  </button>
+                  <button
+                    className="icon danger"
+                    title="Delete template"
+                    onClick={() => setDeleteTarget(t)}
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                </footer>
+              </article>
+            ),
+          )}
       </div>
       {!filtered.length && (
         <p className="hk-card muted p-10 text-center">No matching templates.</p>

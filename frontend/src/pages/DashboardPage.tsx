@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from "react";
 import {
   Activity,
+  BarChart3,
+  LayoutGrid,
   Smartphone,
   Files,
   ArrowUpRight,
@@ -52,6 +54,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 }) => {
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState<"overview" | "analytics">("overview");
 
   useEffect(() => {
     let active = true;
@@ -166,13 +169,37 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           <h1>Dashboard</h1>
           <p>Contact activity and campaign progress for {data.today}.</p>
         </div>
-        <button
-          className="hk-btn-primary"
-          disabled={!features.includes("inbox")}
-          onClick={() => onNavigate("inbox")}
-        >
-          <MessagesSquare size={17} /> Open inbox
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="inline-flex rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 p-1">
+            {(
+              [
+                ["overview", "Overview", LayoutGrid],
+                ["analytics", "Analytics", BarChart3],
+              ] as const
+            ).map(([id, label, Icon]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setTab(id)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                  tab === id
+                    ? "bg-[#075E54] text-white shadow-sm"
+                    : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                }`}
+              >
+                <Icon size={14} />
+                {label}
+              </button>
+            ))}
+          </div>
+          <button
+            className="hk-btn-primary"
+            disabled={!features.includes("inbox")}
+            onClick={() => onNavigate("inbox")}
+          >
+            <MessagesSquare size={17} /> Open inbox
+          </button>
+        </div>
       </div>
       {isFreshWorkspace && (
         <div className="grid md:grid-cols-3 gap-4">
@@ -219,7 +246,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             ))}
         </div>
       )}
-      {/* 10 KPI Overview Cards */}
+      {tab === "overview" && (
+        <>
+          {/* 10 KPI Overview Cards */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
         {kpis.map((k) => {
           const Icon = k.icon;
@@ -403,35 +432,70 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           )}
         </div>
       </div>
+        </>
+      )}
 
       {/* Charts */}
+      {tab === "analytics" && (
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="hk-card p-6">
-          <h3 className="text-sm font-semibold mb-4">
-            Daily / Weekly Activity (Last 7 Days)
-          </h3>
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-sm font-semibold">
+              Daily / Weekly Activity (Last 7 Days)
+            </h3>
+            <span className="text-xs text-slate-400">7-day trend</span>
+          </div>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={charts.daily_activity}>
+              <BarChart
+                data={charts.daily_activity}
+                margin={{ top: 8, right: 8, left: -16, bottom: 0 }}
+              >
                 <CartesianGrid
+                  vertical={false}
                   strokeDasharray="3 3"
                   stroke="#94a3b8"
                   strokeOpacity={0.2}
                 />
-                <XAxis dataKey="label" tick={{ fontSize: 12 }} />
-                <YAxis allowDecimals={false} tick={{ fontSize: 12 }} />
-                <Tooltip />
-                <Legend />
+                <XAxis
+                  dataKey="label"
+                  axisLine={false}
+                  tickLine={false}
+                  tick={{ fontSize: 12, fill: "#64748b" }}
+                />
+                <YAxis
+                  allowDecimals={false}
+                  axisLine={false}
+                  tickLine={false}
+                  tick={{ fontSize: 12, fill: "#64748b" }}
+                />
+                <Tooltip
+                  cursor={{ fill: "rgba(18, 140, 126, 0.08)" }}
+                  contentStyle={{
+                    borderRadius: 12,
+                    backgroundColor: "var(--paper)",
+                    borderColor: "var(--line)",
+                    color: "var(--ink)",
+                    fontSize: 12,
+                  }}
+                />
+                <Legend
+                  iconType="circle"
+                  iconSize={8}
+                  wrapperStyle={{ fontSize: 12, paddingTop: 8 }}
+                />
                 <Bar
                   dataKey="confirmed_sent"
                   name="Confirmed Sent"
-                  fill="#25D366"
+                  fill="#128C7E"
+                  barSize={24}
                   radius={[6, 6, 0, 0]}
                 />
                 <Bar
                   dataKey="failed"
                   name="Failed"
                   fill="#EF4444"
+                  barSize={24}
                   radius={[6, 6, 0, 0]}
                 />
               </BarChart>
@@ -440,14 +504,24 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         </div>
 
         <div className="hk-card p-6">
-          <h3 className="text-sm font-semibold mb-4">
-            Campaign Completion Progress
-          </h3>
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-sm font-semibold">
+              Campaign Completion Progress
+            </h3>
+            <span className="text-xs text-slate-400">
+              Latest {Math.min(charts.campaign_progress.length, 6)}
+            </span>
+          </div>
           <div className="h-64">
             {charts.campaign_progress.length > 0 ? (
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={charts.campaign_progress} layout="vertical">
+                <BarChart
+                  data={charts.campaign_progress.slice(0, 6)}
+                  layout="vertical"
+                  margin={{ top: 4, right: 12, left: 4, bottom: 0 }}
+                >
                   <CartesianGrid
+                    horizontal={false}
                     strokeDasharray="3 3"
                     stroke="#94a3b8"
                     strokeOpacity={0.2}
@@ -455,33 +529,56 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                   <XAxis
                     type="number"
                     allowDecimals={false}
-                    tick={{ fontSize: 12 }}
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fontSize: 11, fill: "#64748b" }}
                   />
                   <YAxis
                     dataKey="name"
                     type="category"
-                    width={130}
-                    tick={{ fontSize: 11 }}
+                    width={118}
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fontSize: 11, fill: "#475569" }}
+                    tickFormatter={(v: string) =>
+                      v.length > 15 ? `${v.slice(0, 14)}…` : v
+                    }
                   />
-                  <Tooltip />
-                  <Legend />
+                  <Tooltip
+                    cursor={{ fill: "rgba(18, 140, 126, 0.08)" }}
+                    contentStyle={{
+                      borderRadius: 12,
+                      backgroundColor: "var(--paper)",
+                      borderColor: "var(--line)",
+                      color: "var(--ink)",
+                      fontSize: 12,
+                    }}
+                  />
+                  <Legend
+                    iconType="circle"
+                    iconSize={8}
+                    wrapperStyle={{ fontSize: 12, paddingTop: 8 }}
+                  />
                   <Bar
                     dataKey="confirmed_sent"
                     stackId="a"
                     name="Confirmed Sent"
                     fill="#128C7E"
+                    barSize={16}
                   />
                   <Bar
                     dataKey="failed"
                     stackId="a"
                     name="Failed"
                     fill="#EF4444"
+                    barSize={16}
                   />
                   <Bar
                     dataKey="pending"
                     stackId="a"
                     name="Pending"
                     fill="#cbd5e1"
+                    barSize={16}
                     radius={[0, 6, 6, 0]}
                   />
                 </BarChart>
@@ -497,85 +594,168 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         </div>
 
         <div className="hk-card p-6">
-          <h3 className="text-sm font-semibold mb-4">
-            Confirmed Sent vs Failed
-          </h3>
-          <div className="h-64">
-            {charts.sent_vs_failed.some((d) => d.value > 0) ? (
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={charts.sent_vs_failed.filter((d) => d.value > 0)}
-                    dataKey="value"
-                    nameKey="name"
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={52}
-                    outerRadius={85}
-                    paddingAngle={3}
-                  >
-                    {charts.sent_vs_failed
-                      .filter((d) => d.value > 0)
-                      .map((entry, idx) => (
-                        <Cell key={idx} fill={entry.color} />
-                      ))}
-                  </Pie>
-                  <Tooltip />
-                  <Legend />
-                </PieChart>
-              </ResponsiveContainer>
-            ) : (
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-sm font-semibold">Confirmed Sent vs Failed</h3>
+            <span className="text-xs text-slate-400">
+              {charts.sent_vs_failed.reduce((s, d) => s + d.value, 0)} total
+            </span>
+          </div>
+          {charts.sent_vs_failed.some((d) => d.value > 0) ? (
+            (() => {
+              const items = charts.sent_vs_failed.filter((d) => d.value > 0);
+              const total = items.reduce((s, d) => s + d.value, 0);
+              return (
+                <div className="flex flex-col items-center">
+                  <div className="h-52 w-full relative">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <PieChart>
+                        <Pie
+                          data={items}
+                          dataKey="value"
+                          nameKey="name"
+                          cx="50%"
+                          cy="50%"
+                          innerRadius={56}
+                          outerRadius={82}
+                          paddingAngle={items.length > 1 ? 4 : 0}
+                          cornerRadius={6}
+                        >
+                          {items.map((entry, idx) => (
+                            <Cell key={idx} fill={entry.color} />
+                          ))}
+                        </Pie>
+                        <Tooltip
+                          contentStyle={{
+                            borderRadius: 12,
+                            backgroundColor: "var(--paper)",
+                            borderColor: "var(--line)",
+                            color: "var(--ink)",
+                            fontSize: 12,
+                          }}
+                        />
+                      </PieChart>
+                    </ResponsiveContainer>
+                    <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                      <span className="text-xl font-bold">{total}</span>
+                      <span className="text-[11px] text-slate-400">
+                        Processed
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap justify-center gap-3 mt-2">
+                    {charts.sent_vs_failed.map((d) => (
+                      <div
+                        key={d.name}
+                        className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300"
+                      >
+                        <span
+                          className="w-2.5 h-2.5 rounded-full"
+                          style={{ backgroundColor: d.color }}
+                        />
+                        <span>{d.name}:</span>
+                        <b className="font-semibold">{d.value}</b>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()
+          ) : (
+            <div className="h-64 flex items-center justify-center">
               <EmptyState
                 icon={CheckCircle2}
                 title="No processed outcomes yet"
                 description="Start a batch to see message outcomes."
               />
-            )}
-          </div>
+            </div>
+          )}
         </div>
 
         <div className="hk-card p-6">
-          <h3 className="text-sm font-semibold mb-4">
-            Contact Eligibility Distribution
-          </h3>
-          <div className="h-64">
-            {charts.eligibility_distribution.some((d) => d.value > 0) ? (
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={charts.eligibility_distribution.filter(
-                      (d) => d.value > 0,
-                    )}
-                    dataKey="value"
-                    nameKey="name"
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={52}
-                    outerRadius={85}
-                    paddingAngle={3}
-                  >
-                    {charts.eligibility_distribution
-                      .filter((d) => d.value > 0)
-                      .map((entry, idx) => (
-                        <Cell key={idx} fill={entry.color} />
-                      ))}
-                  </Pie>
-                  <Tooltip />
-                  <Legend />
-                </PieChart>
-              </ResponsiveContainer>
-            ) : (
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-sm font-semibold">
+              Contact Eligibility Distribution
+            </h3>
+            <span className="text-xs text-slate-400">
+              {charts.eligibility_distribution.reduce((s, d) => s + d.value, 0)}{" "}
+              contacts
+            </span>
+          </div>
+          {charts.eligibility_distribution.some((d) => d.value > 0) ? (
+            (() => {
+              const items = charts.eligibility_distribution.filter(
+                (d) => d.value > 0,
+              );
+              const total = items.reduce((s, d) => s + d.value, 0);
+              return (
+                <div className="flex flex-col items-center">
+                  <div className="h-52 w-full relative">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <PieChart>
+                        <Pie
+                          data={items}
+                          dataKey="value"
+                          nameKey="name"
+                          cx="50%"
+                          cy="50%"
+                          innerRadius={56}
+                          outerRadius={82}
+                          paddingAngle={items.length > 1 ? 4 : 0}
+                          cornerRadius={6}
+                        >
+                          {items.map((entry, idx) => (
+                            <Cell key={idx} fill={entry.color} />
+                          ))}
+                        </Pie>
+                        <Tooltip
+                          contentStyle={{
+                            borderRadius: 12,
+                            backgroundColor: "var(--paper)",
+                            borderColor: "var(--line)",
+                            color: "var(--ink)",
+                            fontSize: 12,
+                          }}
+                        />
+                      </PieChart>
+                    </ResponsiveContainer>
+                    <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                      <span className="text-xl font-bold">{total}</span>
+                      <span className="text-[11px] text-slate-400">Total</span>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap justify-center gap-3 mt-2">
+                    {charts.eligibility_distribution.map((d) => (
+                      <div
+                        key={d.name}
+                        className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300"
+                      >
+                        <span
+                          className="w-2.5 h-2.5 rounded-full"
+                          style={{ backgroundColor: d.color }}
+                        />
+                        <span>{d.name}:</span>
+                        <b className="font-semibold">{d.value}</b>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()
+          ) : (
+            <div className="h-64 flex items-center justify-center">
               <EmptyState
                 icon={Users}
                 title="No contacts imported"
                 description="Import your Excel contact list to analyze opt-in eligibility."
               />
-            )}
-          </div>
+            </div>
+          )}
         </div>
       </div>
+      )}
 
       {/* Recent Activity */}
+      {tab === "overview" && (
       <div className="hk-card p-6">
         <div className="flex items-center justify-between mb-4">
           <h3 className="text-sm font-semibold">Recent Activity</h3>
@@ -628,6 +808,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           </div>
         )}
       </div>
+      )}
     </div>
   );
 };

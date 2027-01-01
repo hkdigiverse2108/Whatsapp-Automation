@@ -64,7 +64,11 @@ export function InboxPage({
   user: Account;
 }) {
   const ready = status?.is_connected;
+  const linking = ["starting", "qr", "authenticated"].includes(
+    status?.state || "",
+  );
   const [chats, setChats] = useState<Chat[]>([]),
+    [loadingChats, setLoadingChats] = useState(false),
     [selected, select] = useState<Chat | null>(null),
     [filter, tab] = useState("All"),
     [q, query] = useState(""),
@@ -182,6 +186,7 @@ export function InboxPage({
   useEffect(() => {
     if (!ready) {
       setChats([]);
+      setLoadingChats(false);
       select(null);
       return;
     }
@@ -193,6 +198,7 @@ export function InboxPage({
       const c = JSON.parse(cached);
       start(c.phone, c.name);
     }
+    setLoadingChats(true);
     async function load() {
       if (busy || document.hidden) return;
       busy = true;
@@ -207,6 +213,7 @@ export function InboxPage({
         if (live) error(e.message);
       } finally {
         busy = false;
+        if (live) setLoadingChats(false);
       }
     }
     load();
@@ -258,7 +265,10 @@ export function InboxPage({
                   title="Refresh chats"
                   onClick={() => bump((x) => x + 1)}
                 >
-                  <RefreshCw size={16} />
+                  <RefreshCw
+                    size={16}
+                    className={loadingChats ? "animate-spin text-[#128C7E]" : ""}
+                  />
                 </button>
                 <button
                   className="icon"
@@ -335,7 +345,31 @@ export function InboxPage({
           ))}
           {!visible.length && (
             <div className="p-5 muted text-center">
-              {ready ? (
+              {ready && loadingChats ? (
+                <div className="space-y-3 text-left">
+                  <div className="flex items-center justify-center gap-2 text-xs font-medium text-[#075E54] dark:text-[#25D366] pb-1">
+                    <RefreshCw size={14} className="animate-spin" />
+                    <span>Syncing chats from your phone…</span>
+                  </div>
+                  {[1, 2, 3, 4].map((n) => (
+                    <div
+                      key={n}
+                      className="flex items-center gap-3 p-2 rounded-xl animate-pulse"
+                    >
+                      <div className="w-10 h-10 rounded-full bg-slate-200 dark:bg-slate-800 shrink-0" />
+                      <div className="flex-1 space-y-2">
+                        <div className="h-3 w-2/3 rounded bg-slate-200 dark:bg-slate-800" />
+                        <div className="h-2.5 w-1/2 rounded bg-slate-100 dark:bg-slate-800/60" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : linking ? (
+                <div className="flex flex-col items-center gap-2 py-4 text-xs font-medium text-[#075E54] dark:text-[#25D366]">
+                  <RefreshCw size={18} className="animate-spin" />
+                  <span>Connecting WhatsApp…</span>
+                </div>
+              ) : ready ? (
                 "No matching chats."
               ) : (
                 <button

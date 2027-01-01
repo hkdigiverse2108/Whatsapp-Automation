@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Select } from "../components/ui/Select";
 import {
   AlertTriangle,
+  ArrowLeft,
   CalendarClock,
   CheckCircle2,
   Download,
@@ -270,6 +271,15 @@ export const BatchesPage: React.FC<BatchesPageProps> = ({
             Review recipients, process today’s messages and resolve uncertain
             sends.
           </p>
+          <button
+            type="button"
+            onClick={() => (location.hash = "campaigns")}
+            className="hk-btn-secondary mt-3 px-3 py-1.5 text-xs"
+            title="Back to Campaigns"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Back to Campaigns</span>
+          </button>
         </div>
       </div>
       {/* Allowance summary strip */}

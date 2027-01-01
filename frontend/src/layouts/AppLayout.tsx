@@ -256,40 +256,45 @@ export function AppLayout({
             <span>Search workspace…</span>
             <kbd>Ctrl K</kbd>
           </button>
-          {can("whatsapp") && (
-            <button
-              className={"connection " + (connected ? "yes" : "")}
-              onClick={() => go("whatsapp")}
-            >
-              <i className={"dot " + (connected ? "online" : "")} />
-              {connected ? "Connected" : "Link WhatsApp"}
-            </button>
-          )}
-          <button
-            disabled={!can("settings")}
-            className="account"
-            title="Account settings"
-            onClick={() => go("settings")}
-          >
-            <div>
-              <strong>{user.full_name}</strong>
-              <small>
-                {admin ? "Super admin" : "Sub-admin · " + user.name}
-              </small>
-            </div>
-            {user.profile ? (
-              <img className="avatar" alt="" src={user.profile} />
-            ) : (
-              <Avatar name={user.full_name} />
+          <div className="flex items-center gap-2.5 ml-auto">
+            {can("whatsapp") && (
+              <button
+                className={"connection " + (connected ? "yes" : "")}
+                onClick={() => go("whatsapp")}
+              >
+                <i className={"dot " + (connected ? "online" : "")} />
+                {connected ? "Connected" : "Link WhatsApp"}
+              </button>
             )}
-          </button>
-          <button
-            className="icon"
-            title="Sign out"
-            onClick={() => setConfirmLogout(true)}
-          >
-            <LogOut size={18} />
-          </button>
+            <span className="hidden sm:block h-6 w-px bg-slate-200 dark:bg-slate-800" />
+            <button
+              disabled={!can("settings")}
+              className="account rounded-xl px-2.5 py-1 hover:bg-slate-100 dark:hover:bg-slate-800/70 transition"
+              title="Account settings"
+              onClick={() => go("settings")}
+            >
+              <div>
+                <strong>{user.full_name}</strong>
+                <small>
+                  {admin ? "Super admin" : "Sub-admin · " + user.name}
+                </small>
+              </div>
+              {user.profile ? (
+                <img className="avatar" alt="" src={user.profile} />
+              ) : (
+                <Avatar name={user.full_name} />
+              )}
+            </button>
+            <button
+              type="button"
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-red-300 hover:text-red-600 hover:bg-red-50/60 dark:hover:border-red-800 dark:hover:text-red-400 dark:hover:bg-red-950/30 shadow-sm text-xs font-medium transition shrink-0"
+              title="Sign out"
+              onClick={() => setConfirmLogout(true)}
+            >
+              <LogOut size={14} />
+              <span className="hidden sm:inline">Sign out</span>
+            </button>
+          </div>
         </header>
         <main className={activePage === "inbox" ? "inboxMain" : ""}>
           {children}
