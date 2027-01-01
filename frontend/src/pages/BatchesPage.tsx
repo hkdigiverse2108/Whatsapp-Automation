@@ -120,10 +120,10 @@ export const BatchesPage: React.FC<BatchesPageProps> = ({
     }
   };
 
-  const handleStartOrResume = async (batch: BatchSummary) => {
+  const handleStartOrResume = async (batch: BatchSummary, manual = false) => {
     try {
       const updated = await api.post<BatchSummary>(
-        `/batches/${batch.id}/start`,
+        `/batches/${batch.id}/start${manual ? "?manual=true" : ""}`,
       );
       setCurrentContact(null);
       setExecBatch(updated);
@@ -449,6 +449,19 @@ export const BatchesPage: React.FC<BatchesPageProps> = ({
                         >
                           <Eye className="w-4 h-4" />
                         </button>
+                        {b.is_locked_future &&
+                          b.status !== "completed" &&
+                          b.status !== "cancelled" && (
+                            <button
+                              type="button"
+                              onClick={() => handleStartOrResume(b, true)}
+                              className="hk-btn-secondary"
+                              title="Run this upcoming batch manually today"
+                            >
+                              <Play className="w-4 h-4" />
+                              Run Now
+                            </button>
+                          )}
                         {!b.is_locked_future &&
                           b.status !== "completed" &&
                           b.status !== "cancelled" && (

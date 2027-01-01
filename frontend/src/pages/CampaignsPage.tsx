@@ -394,6 +394,9 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
         template_id: form.template_id ? Number(form.template_id) : null,
         include_opt_out: form.include_opt_out,
         opt_out_text: form.opt_out_text,
+        media_id: form.media_id,
+        media_filename: form.media_filename,
+        media_mime: form.media_mime,
 
         group_id:
           audienceMode === "group" && form.group_id
@@ -421,6 +424,9 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
         group_id: "",
         template_id: "",
         message_body: "",
+        media_id: null,
+        media_filename: "",
+        media_mime: "",
       }));
       setStep(1);
       if (launchImmediately) {
@@ -1542,12 +1548,14 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
                   />
                 </label>
                 {form.media_filename && (
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                    <FileText size={13} />
-                    {form.media_filename}
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 max-w-full">
+                    <FileText size={13} className="shrink-0" />
+                    <span className="truncate max-w-[220px]" title={form.media_filename}>
+                      {form.media_filename}
+                    </span>
                     <button
                       type="button"
-                      className="hover:text-red-500"
+                      className="hover:text-red-500 shrink-0"
                       onClick={() =>
                         setForm((prev) => ({
                           ...prev,
@@ -1570,7 +1578,10 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
                 {recipient ? "· " + (recipient.name || recipient.phone) : ""}
               </div>
               {form.media_filename && (
-                <div className="text-xs font-medium text-[#075E54] dark:text-[#25D366] mb-1">
+                <div
+                  className="text-xs font-medium text-[#075E54] dark:text-[#25D366] mb-1 truncate"
+                  title={form.media_filename}
+                >
                   📎 {form.media_filename}
                 </div>
               )}
@@ -1895,7 +1906,7 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
       >
         <form onSubmit={handleSaveEdit} className="space-y-5">
           <div className="grid grid-cols-1 lg:grid-cols-[1.3fr_1fr] gap-6 items-start">
-            <div className="space-y-4">
+            <div className="space-y-4 min-w-0">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="hk-label">Campaign Name *</label>
@@ -2039,12 +2050,14 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
                   />
                 </label>
                 {editForm.media_filename && (
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                    <FileText size={13} />
-                    {editForm.media_filename}
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 max-w-full">
+                    <FileText size={13} className="shrink-0" />
+                    <span className="truncate max-w-[220px]" title={editForm.media_filename}>
+                      {editForm.media_filename}
+                    </span>
                     <button
                       type="button"
-                      className="hover:text-red-500"
+                      className="hover:text-red-500 shrink-0"
                       onClick={() =>
                         setEditForm((prev) => ({
                           ...prev,
@@ -2087,7 +2100,7 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
             </div>
 
             {/* Mobile UI Preview */}
-            <div className="space-y-3">
+            <div className="space-y-3 min-w-0">
               <div className="hk-label text-center">Live message preview</div>
               <div className="phoneMock">
                 <div className="phoneStatus">
@@ -2108,9 +2121,11 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
                 </div>
                 <div className="wall screen">
                   <div className="preview wall">
-                    <div className="bubble">
+                    <div className="bubble max-w-full overflow-hidden">
                       {editForm.media_filename && (
-                        <b>📎 {editForm.media_filename}</b>
+                        <b className="block truncate max-w-full" title={editForm.media_filename}>
+                          📎 {editForm.media_filename}
+                        </b>
                       )}
                       <p>
                         {(editForm.message_body || "Your message will appear here.")

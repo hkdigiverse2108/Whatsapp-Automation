@@ -2,7 +2,8 @@ import base64
 from datetime import date, timedelta
 from collections import Counter
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
-from app.database import Workspace, get_db, uid, stamp, check, search as match
+from pymongo import UpdateOne
+from app.database import Workspace, col, get_db, uid, stamp, check, search as match
 from app.schemas import (
     CampaignCreate,
     CampaignUpdate,
@@ -243,7 +244,11 @@ def listing(status: str = "all", search: str = "", db: Workspace = DB):
 
 
 def info(db, b):
-    locked = b["planned_date"] > str(db.today)
+    locked = (
+        b["planned_date"] > str(db.today)
+        and not b.get("manual_override")
+        and b["status"] not in ("completed", "cancelled")
+    )
     return {
         **b,
         "is_locked_future": locked,
@@ -297,7 +302,7 @@ def update_campaign(key: int, d: CampaignUpdate, db: Workspace = DB):
         "media_filename": d.media_filename,
         "media_mime": d.media_mime,
     }
-    updated = db.edit(
+    db.change(
         "campaigns",
         key,
         name=name,
@@ -315,8 +320,15 @@ def update_campaign(key: int, d: CampaignUpdate, db: Workspace = DB):
         send_mode=d.send_mode,
     )
     db.change("rows", {"campaign_id": key}, campaign_name=name)
-    for rid, msg in updates:
-        db.edit("rows", rid, rendered_message=msg)
+    if updates:
+        col("rows").bulk_write(
+            [
+                UpdateOne(db.scope({"id": rid}), {"$set": {"rendered_message": msg}})
+                for rid, msg in updates
+            ],
+            ordered=False,
+        )
+    updated = db.one("campaigns", key)
     db.log(
         "campaign",
         "updated",
@@ -471,7 +483,8 @@ def export(key: int, db: Workspace = DB):
 
 def guard(db, b):
     check(
-        not b["is_locked_future"] and b["status"] not in ["cancelled", "completed"],
+        (not b["is_locked_future"] or b.get("manual_override"))
+        and b["status"] not in ["cancelled", "completed"],
         "Batch is closed or scheduled for later.",
         409,
     )
@@ -481,12 +494,13 @@ def guard(db, b):
     check(a["remaining"] > 0, "Workspace daily limit reached.", 409)
     check(a["weekly_remaining"] > 0, "Workspace weekly limit reached.", 409)
     check(a["monthly_remaining"] > 0, "Workspace monthly limit reached.", 409)
-    check(
-        db.count("rows", dict(campaign_id=c["id"], processed_date=str(db.today)))
-        < c["daily_limit"],
-        "Campaign daily limit reached.",
-        409,
-    )
+    if not b.get("manual_override"):
+        check(
+            db.count("rows", dict(campaign_id=c["id"], processed_date=str(db.today)))
+            < c["daily_limit"],
+            "Campaign daily limit reached.",
+            409,
+        )
 
 
 def refresh(db, b):
@@ -552,7 +566,7 @@ def record(db, r, status, reason="", notes="", **more):
 
 
 @router.post("/batches/{key}/{action}")
-def run(key: int, action: str, db: Workspace = DB):
+def run(key: int, action: str, manual: bool = False, db: Workspace = DB):
     with db.atomic():
         b = get_batch(db, key)
         if action in ("pause", "stop"):
@@ -563,6 +577,14 @@ def run(key: int, action: str, db: Workspace = DB):
                 status="paused" if action == "pause" else "partially_completed",
             )
         elif action in ("start", "resume"):
+            if manual and b["status"] not in ("completed", "cancelled"):
+                db.change(
+                    "batches",
+                    key,
+                    manual_override=True,
+                    planned_date=str(db.today),
+                )
+                b = get_batch(db, key)
             guard(db, b)
             db.change("batches", dict(status="in_progress"), status="paused")
             db.change(
