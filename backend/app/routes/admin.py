@@ -136,12 +136,14 @@ def send_welcome_email(u, raw_password: str, creator_name: str):
     m["From"] = settings.smtp_from
     m["To"] = u["email"]
     m["Subject"] = "Your HK Connect sub-admin account credentials"
+    login_url = "https://wa-automation.hkdigiverse.com/"
     m.set_content(
         f"Hello {u['full_name']},\n\n"
         f"Your HK Connect sub-admin account has been created by {creator_name}.\n\n"
         f"Login Email: {u['email']}\n"
         f"Password: {raw_password}\n"
-        f"Role: Sub-admin ({u['name']})\n\n"
+        f"Role: Sub-admin ({u['name']})\n"
+        f"Login URL: {login_url}\n\n"
         "When signing in, you will also enter the 6-digit verification code sent to this email.\n"
         "Keep your credentials private."
     )
@@ -163,10 +165,17 @@ def send_welcome_email(u, raw_password: str, creator_name: str):
           <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.6px;color:#546664;font-weight:bold">Password</div>
           <div style="font-family:monospace;font-size:15px;font-weight:bold;color:#036854;background:#e2f7f0;display:inline-block;padding:4px 10px;border-radius:6px;margin-top:3px">{html.escape(raw_password)}</div>
         </div>
-        <div>
+        <div style="margin-bottom:10px">
           <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.6px;color:#546664;font-weight:bold">Role</div>
           <div style="font-size:14px;color:#0f2928;margin-top:2px">Sub-admin · {html.escape(u['name'])}</div>
         </div>
+        <div>
+          <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.6px;color:#546664;font-weight:bold">Portal Link</div>
+          <div style="margin-top:4px"><a href="{login_url}" style="color:#075e54;font-weight:bold;text-decoration:none">{login_url}</a></div>
+        </div>
+      </div>
+      <div style="margin:0 0 18px">
+        <a href="{login_url}" style="display:inline-block;background:#075e54;color:#ffffff;font-weight:bold;font-size:14px;padding:11px 22px;border-radius:10px;text-decoration:none">Sign in to HK Connect &rarr;</a>
       </div>
       <p style="margin:0 0 14px;font-size:13px;line-height:1.5;color:#546664">
         Every sign-in requires a 6-digit verification code sent to this email address. Please keep your password private and update it in Settings after signing in.
