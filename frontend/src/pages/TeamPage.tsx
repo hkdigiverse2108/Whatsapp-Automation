@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Search,
   Filter,
+  Files,
   Trash2,
 } from "lucide-react";
 import { Select } from "../components/ui/Select";
@@ -458,7 +459,69 @@ export function TeamPage() {
     [id, select] = useState(0),
     [photo, profile] = useState(""),
     [busy, wait] = useState(false),
-    [deleteTarget, setDeleteTarget] = useState<Account | null>(null);
+    [deleteTarget, setDeleteTarget] = useState<Account | null>(null),
+    [tplTarget, setTplTarget] = useState<Account | null>(null),
+    [allTemplates, setAllTemplates] = useState<
+      {
+        id: number;
+        name: string;
+        category: string;
+        language: string;
+        status: string;
+        header?: string;
+        body: string;
+        footer?: string;
+        link?: string;
+        link_label?: string;
+        include_opt_out?: boolean;
+        opt_out_text?: string;
+      }[]
+    >([]),
+    [tplSelected, setTplSelected] = useState<Set<number>>(new Set()),
+    [tplSearch, setTplSearch] = useState(""),
+    [tplCat, setTplCat] = useState("all"),
+    [tplLoading, setTplLoading] = useState(false),
+    [tplSaving, setTplSaving] = useState(false);
+
+  const openAllocateTemplates = async (user: Account) => {
+    setTplTarget(user);
+    setTplSearch("");
+    setTplCat("all");
+    setTplLoading(true);
+    try {
+      const [list, assigned] = await Promise.all([
+        api.get<typeof allTemplates>("/admin/templates"),
+        api.get<{ template_ids: number[] }>(
+          `/admin/users/${user.id}/templates`,
+        ),
+      ]);
+      setAllTemplates(list);
+      setTplSelected(new Set(assigned.template_ids || []));
+    } catch (e: any) {
+      notify(e.message || "Could not load templates.", "error");
+    } finally {
+      setTplLoading(false);
+    }
+  };
+
+  const saveTemplateAllocation = async () => {
+    if (!tplTarget || tplSaving) return;
+    setTplSaving(true);
+    try {
+      await api.put(`/admin/users/${tplTarget.id}/templates`, {
+        template_ids: Array.from(tplSelected),
+      });
+      notify(
+        `Allocated ${tplSelected.size} template${tplSelected.size === 1 ? "" : "s"} to ${tplTarget.full_name}.`,
+        "success",
+      );
+      setTplTarget(null);
+    } catch (e: any) {
+      notify(e.message || "Could not save template allocation.", "error");
+    } finally {
+      setTplSaving(false);
+    }
+  };
   const { notify } = useToast();
   const load = () =>
     api
@@ -620,9 +683,9 @@ export function TeamPage() {
                 Last login · {date(x.last_login_at)}
               </p>
             </div>
-            <div className="row flex-wrap md:justify-end">
+            <div className="flex items-center gap-2 flex-nowrap md:justify-end">
               <button
-                className="hk-btn-secondary"
+                className="hk-btn-secondary px-3 py-1.5 text-xs whitespace-nowrap"
                 onClick={() => open("Activity", x.id)}
               >
                 Activity
@@ -630,18 +693,26 @@ export function TeamPage() {
               {x.role !== "super_admin" && (
                 <>
                   <button
-                    className="hk-btn-primary"
+                    type="button"
+                    className="hk-btn-secondary px-3 py-1.5 text-xs whitespace-nowrap"
+                    onClick={() => void openAllocateTemplates(x)}
+                  >
+                    <Files size={13} />
+                    Templates
+                  </button>
+                  <button
+                    className="hk-btn-primary px-3 py-1.5 text-xs whitespace-nowrap"
                     onClick={() => open("Access", x.id)}
                   >
                     Manage
                   </button>
                   <button
                     type="button"
-                    className="hk-btn-secondary text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+                    className="hk-btn-secondary px-3 py-1.5 text-xs whitespace-nowrap text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
                     title="Delete sub-admin"
                     onClick={() => setDeleteTarget(x)}
                   >
-                    <Trash2 size={15} />
+                    <Trash2 size={13} />
                     Delete
                   </button>
                 </>
@@ -852,6 +923,211 @@ export function TeamPage() {
           </form>
         )}
       </Modal>
+      <Modal
+        open={Boolean(tplTarget)}
+        onClose={() => setTplTarget(null)}
+        title={`Allocate Templates${tplTarget ? ` · ${tplTarget.full_name}` : ""}`}
+        subtitle="Click any template card to select or deselect which templates this sub-admin can use."
+        maxWidth="max-w-5xl"
+      >
+        {(() => {
+          const visibleTpls = allTemplates.filter(
+            (t) =>
+              (tplCat === "all" || t.category === tplCat) &&
+              matches(tplSearch, t.name, t.category, t.body),
+          );
+          const allVisibleChecked =
+            visibleTpls.length > 0 &&
+            visibleTpls.every((t) => tplSelected.has(t.id));
+          return (
+            <div className="space-y-4">
+              <div className="flex flex-wrap gap-2">
+                <div className="relative flex-1 min-w-[200px]">
+                  <Search className="absolute top-3 left-3 muted" size={15} />
+                  <input
+                    type="search"
+                    className="hk-input pl-9"
+                    placeholder="Search templates by name or message…"
+                    value={tplSearch}
+                    onChange={(e) => setTplSearch(cleanQuery(e.target.value))}
+                  />
+                </div>
+                <Select
+                  className="w-auto min-w-[145px]"
+                  value={tplCat}
+                  onChange={setTplCat}
+                  options={[
+                    { value: "all", label: "All categories" },
+                    { value: "Marketing", label: "Marketing" },
+                    { value: "Utility", label: "Utility" },
+                    { value: "Authentication", label: "Authentication" },
+                    { value: "Custom", label: "Custom" },
+                  ]}
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <label className="inline-flex items-center gap-2 cursor-pointer font-medium">
+                  <input
+                    type="checkbox"
+                    checked={allVisibleChecked}
+                    disabled={!visibleTpls.length}
+                    onChange={(e) => {
+                      const add = e.target.checked;
+                      setTplSelected((prev) => {
+                        const next = new Set(prev);
+                        visibleTpls.forEach((t) =>
+                          add ? next.add(t.id) : next.delete(t.id),
+                        );
+                        return next;
+                      });
+                    }}
+                  />
+                  <span>
+                    {allVisibleChecked ? "Deselect visible" : "Select visible"}{" "}
+                    ({visibleTpls.length})
+                  </span>
+                </label>
+                <div className="flex items-center gap-3">
+                  <span className="font-medium text-[#075E54] dark:text-[#25D366]">
+                    {tplSelected.size} of {allTemplates.length} assigned
+                  </span>
+                  {tplSelected.size > 0 && (
+                    <button
+                      type="button"
+                      className="text-red-500 hover:underline font-medium"
+                      onClick={() => setTplSelected(new Set())}
+                    >
+                      Clear all
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="max-h-[56vh] overflow-y-auto pr-1">
+                {tplLoading ? (
+                  <p className="p-8 text-center text-sm muted">
+                    Loading templates…
+                  </p>
+                ) : !visibleTpls.length ? (
+                  <p className="p-8 text-center text-sm muted">
+                    No matching templates.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                    {visibleTpls.map((t) => {
+                      const checked = tplSelected.has(t.id);
+                      return (
+                        <div
+                          key={t.id}
+                          role="checkbox"
+                          aria-checked={checked}
+                          tabIndex={0}
+                          onClick={() => {
+                            setTplSelected((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(t.id)) next.delete(t.id);
+                              else next.add(t.id);
+                              return next;
+                            });
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === " " || e.key === "Enter") {
+                              e.preventDefault();
+                              setTplSelected((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(t.id)) next.delete(t.id);
+                                else next.add(t.id);
+                                return next;
+                              });
+                            }
+                          }}
+                          className={`hk-card p-3.5 flex flex-col gap-3 cursor-pointer transition select-none ${
+                            checked
+                              ? "border-[#128C7E] ring-2 ring-[#128C7E]/25 bg-emerald-50/20 dark:bg-emerald-950/15"
+                              : "hover:border-slate-300 dark:hover:border-slate-700"
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-start gap-2 min-w-0">
+                              <input
+                                type="checkbox"
+                                className="mt-1 shrink-0 pointer-events-none"
+                                checked={checked}
+                                readOnly
+                              />
+                              <div className="min-w-0">
+                                <div className="text-sm font-semibold truncate">
+                                  {t.name}
+                                </div>
+                                <div className="flex items-center gap-1.5 mt-1">
+                                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-medium">
+                                    {t.category}
+                                  </span>
+                                  <span className="text-[10px] text-slate-400">
+                                    {t.language}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                            <span
+                              className={`text-[10px] px-2 py-0.5 rounded-full font-medium shrink-0 ${
+                                t.status === "Ready"
+                                  ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+                                  : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                              }`}
+                            >
+                              {t.status}
+                            </span>
+                          </div>
+
+                          <div className="preview wall flex-1">
+                            <div className="bubble">
+                              {t.header && <b>{t.header}</b>}
+                              <p className="text-xs whitespace-pre-wrap">
+                                {t.body}
+                              </p>
+                              {t.footer && <small>{t.footer}</small>}
+                              {t.include_opt_out && t.opt_out_text && (
+                                <small>{t.opt_out_text}</small>
+                              )}
+                            </div>
+                            {t.link && (
+                              <div className="linkBtn pointer-events-none">
+                                {t.link_label || "Open link"}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setTplTarget(null)}
+                  className="hk-btn-secondary"
+                  disabled={tplSaving}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void saveTemplateAllocation()}
+                  className="hk-btn-primary"
+                  disabled={tplSaving || tplLoading}
+                >
+                  {tplSaving ? "Saving…" : `Save Allocation (${tplSelected.size})`}
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+      </Modal>
+
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}

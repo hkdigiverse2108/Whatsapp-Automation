@@ -8,6 +8,7 @@ from app.config import settings
 from app.database import Workspace, FEATURES, col, check, uid, stamp, search
 from app.routes.auth import strong, public, revoke, require_super_admin
 from app.routes.templates import seed_default_templates
+from app.services.cache import cache_del
 from app.utils.phone import normalize_phone
 
 router = APIRouter(prefix="/admin", dependencies=[Depends(require_super_admin)])
@@ -32,6 +33,10 @@ class Status(BaseModel):
 class Access(BaseModel):
     features: list[str]
     revision: int
+
+
+class TemplateAllocation(BaseModel):
+    template_ids: list[int]
 
 
 def avatar(value):
@@ -287,3 +292,84 @@ def details(
         ),
         total=db.count("rows", q),
     )
+
+
+@router.get("/templates")
+def admin_templates(request: Request):
+    sa_ws = request.state.user["workspace_uuid"]
+    rows = list(
+        col("templates")
+        .find({"ws": sa_ws}, {"_id": 0})
+        .sort("updated_at", -1)
+    )
+    return rows
+
+
+@router.get("/users/{key}/templates")
+def get_user_templates(key: int, request: Request):
+    u = sub(key)
+    sa_ws = request.state.user["workspace_uuid"]
+    sa_by_name = {
+        t["name"]: t["id"]
+        for t in col("templates").find({"ws": sa_ws}, {"id": 1, "name": 1})
+    }
+    assigned = set()
+    for t in col("templates").find(
+        {"ws": u["workspace_uuid"]},
+        {"shared_template_id": 1, "name": 1},
+    ):
+        sid = t.get("shared_template_id")
+        if sid:
+            assigned.add(sid)
+        elif t.get("name") in sa_by_name:
+            assigned.add(sa_by_name[t["name"]])
+    return {"template_ids": sorted(assigned)}
+
+
+@router.put("/users/{key}/templates")
+def set_user_templates(key: int, d: TemplateAllocation, request: Request):
+    u = sub(key)
+    sa_ws = request.state.user["workspace_uuid"]
+    wanted_ids = set(d.template_ids)
+    sa_templates = list(col("templates").find({"ws": sa_ws}))
+    sa_by_id = {t["id"]: t for t in sa_templates}
+    selected = [sa_by_id[tid] for tid in wanted_ids if tid in sa_by_id]
+    selected_names = {t["name"] for t in selected}
+    all_sa_names = {t["name"] for t in sa_templates}
+
+    ws = u["workspace_uuid"]
+    # Remove any previously allocated or default-seeded super_admin templates not in wanted_ids
+    col("templates").delete_many(
+        {
+            "ws": ws,
+            "$or": [
+                {"shared_template_id": {"$exists": True, "$nin": list(wanted_ids)}},
+                {"shared_template_id": {"$exists": False}, "name": {"$in": list(all_sa_names - selected_names)}},
+            ],
+        }
+    )
+
+    existing_docs = list(col("templates").find({"ws": ws}))
+    by_shared = {t.get("shared_template_id"): t for t in existing_docs if t.get("shared_template_id")}
+    by_name = {t["name"]: t for t in existing_docs}
+
+    to_insert = []
+    for st in selected:
+        if st["id"] in by_shared:
+            continue
+        if st["name"] in by_name:
+            col("templates").update_one(
+                {"ws": ws, "id": by_name[st["name"]]["id"]},
+                {"$set": {"shared_template_id": st["id"]}},
+            )
+            continue
+        copy_doc = {k: val for k, val in st.items() if k != "_id"}
+        copy_doc["id"] = uid()
+        copy_doc["ws"] = ws
+        copy_doc["shared_template_id"] = st["id"]
+        to_insert.append(copy_doc)
+    if to_insert:
+        col("templates").insert_many(to_insert)
+
+    cache_del(ws, "templates")
+    return audit(request, u, f"Templates allocated ({len(selected)} assigned)")

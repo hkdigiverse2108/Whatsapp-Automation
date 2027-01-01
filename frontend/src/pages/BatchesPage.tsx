@@ -387,9 +387,9 @@ export const BatchesPage: React.FC<BatchesPageProps> = ({
                 {batches.map((b) => (
                   <tr
                     key={b.id}
-                    className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40"
+                    className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40 transition-colors"
                   >
-                    <td className="px-4 py-3">
+                    <td className="px-5 py-4">
                       <div className="font-semibold flex items-center gap-1.5">
                         <span>Day {b.day_number}</span>
                         {b.is_locked_future && (
@@ -399,18 +399,18 @@ export const BatchesPage: React.FC<BatchesPageProps> = ({
                           />
                         )}
                       </div>
-                      <div className="text-xs text-slate-500 truncate max-w-[200px]">
+                      <div className="text-xs text-slate-500 truncate max-w-[200px] mt-0.5">
                         {b.campaign_name}
                       </div>
                     </td>
-                    <td className="px-4 py-3 text-xs font-mono">
+                    <td className="px-4 py-4 text-xs font-mono">
                       {b.planned_date}
                     </td>
-                    <td className="px-4 py-3 text-xs">
+                    <td className="px-4 py-4 text-xs">
                       {b.contact_range_start}–{b.contact_range_end} (
                       {b.total_contacts})
                     </td>
-                    <td className="px-4 py-3 text-xs">
+                    <td className="px-4 py-4 text-xs">
                       <span className="text-[#25D366] font-semibold">
                         {b.confirmed_sent}
                       </span>{" "}
@@ -423,7 +423,7 @@ export const BatchesPage: React.FC<BatchesPageProps> = ({
                         {b.pending_contacts}
                       </span>
                     </td>
-                    <td className="px-4 py-3 w-36">
+                    <td className="px-4 py-4 w-36">
                       <div className="flex items-center gap-2">
                         <div className="h-2 flex-1 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
                           <div
@@ -436,10 +436,10 @@ export const BatchesPage: React.FC<BatchesPageProps> = ({
                         </span>
                       </div>
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-4">
                       <StatusBadge status={b.status} />
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-5 py-4">
                       <div className="flex items-center justify-end gap-1">
                         <button
                           type="button"

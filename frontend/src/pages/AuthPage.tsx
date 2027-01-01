@@ -1,127 +1,99 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import logoMark from "../assets/logo-mark.png";
 import {
   ArrowRight,
-  CheckCheck,
   Eye,
   EyeOff,
   LockKeyhole,
   Mail,
-  MessageSquare,
   ShieldCheck,
-  Sparkles,
-  Users,
 } from "lucide-react";
 import { api } from "../services/api";
 import { validateEmail } from "../services/validation";
 import { Logo } from "../layouts/AppLayout";
+
+const HEADLINES = [
+  "Automated campaigns,",
+  "Personalized outreach,",
+  "Live WhatsApp inbox,",
+];
 
 export function AuthPage({ onLogin }: { onLogin: () => Promise<void> }) {
   const [challenge, next] = useState(""),
     [email, address] = useState("");
   const [show, toggle] = useState(false),
     [busy, setBusy] = useState(false),
-    [err, error] = useState("");
+    [err, error] = useState(""),
+    [headlineIdx, setHeadlineIdx] = useState(0),
+    [charCount, setCharCount] = useState(0),
+    [deleting, setDeleting] = useState(false);
+
+  useEffect(() => {
+    const full = HEADLINES[headlineIdx];
+    let delay = deleting ? 32 : 58;
+    if (!deleting && charCount === full.length) {
+      delay = 1900;
+    } else if (deleting && charCount === 0) {
+      delay = 280;
+    }
+    const timer = setTimeout(() => {
+      if (!deleting && charCount < full.length) {
+        setCharCount((c) => c + 1);
+      } else if (!deleting && charCount === full.length) {
+        setDeleting(true);
+      } else if (deleting && charCount > 0) {
+        setCharCount((c) => c - 1);
+      } else {
+        setDeleting(false);
+        setHeadlineIdx((i) => (i + 1) % HEADLINES.length);
+      }
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [headlineIdx, charCount, deleting]);
 
   return (
     <div className="min-h-screen grid lg:grid-cols-2 bg-slate-50 dark:bg-[#0B1220]">
       {/* Left Brand Showcase */}
-      <div className="hidden lg:flex flex-col justify-between p-10 xl:p-14 bg-gradient-to-br from-[#064e45] via-[#075E54] to-[#0b3a34] text-white relative overflow-hidden">
-        <div className="absolute -top-24 -right-24 w-96 h-96 rounded-full bg-[#25D366]/10 blur-3xl pointer-events-none" />
-        <div className="absolute -bottom-32 -left-20 w-96 h-96 rounded-full bg-emerald-400/10 blur-3xl pointer-events-none" />
-
-        <div className="relative z-10 flex items-center justify-between">
+      <div className="hidden lg:flex flex-col justify-between p-10 xl:p-14 bg-gradient-to-br from-[#064e45] via-[#075E54] to-[#052e29] text-white relative overflow-hidden">
+        <div className="relative z-10">
           <Logo />
-          <span className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1 rounded-full bg-white/10 border border-white/15 backdrop-blur-sm text-emerald-100">
-            <ShieldCheck size={14} className="text-[#25D366]" />
-            Enterprise Workspace
-          </span>
         </div>
 
-        {/* Interactive-style Glassmorphic Product Preview */}
-        <div className="relative z-10 my-auto py-8 max-w-md mx-auto w-full space-y-5">
-          <div className="rounded-2xl bg-white/10 backdrop-blur-md border border-white/15 p-5 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-[#25D366]/20 border border-[#25D366]/30 flex items-center justify-center">
-                  <MessageSquare size={18} className="text-[#25D366]" />
-                </div>
-                <div>
-                  <div className="text-sm font-semibold">Product Launch</div>
-                  <div className="text-[11px] text-emerald-100/70">
-                    Batch Day 1 · Personalized Campaign
-                  </div>
-                </div>
-              </div>
-              <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[#25D366]/20 text-[#25D366] border border-[#25D366]/30">
-                Active
-              </span>
-            </div>
-
-            <div className="space-y-2.5 pt-1">
-              <div className="rounded-xl bg-white/10 px-3.5 py-2.5 text-xs text-emerald-50 max-w-[85%]">
-                Hello Priya, welcome to HK Connect! Your personalized update is
-                ready.
-              </div>
-              <div className="ml-auto rounded-xl bg-[#128C7E] px-3.5 py-2.5 text-xs text-white max-w-[85%] shadow flex items-end justify-between gap-3">
-                <span>Confirmed! Schedule shared for today.</span>
-                <CheckCheck size={14} className="text-[#25D366] shrink-0" />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2 pt-2 border-t border-white/10 text-center">
-              <div className="rounded-xl bg-white/5 py-2 px-1">
-                <div className="text-sm font-bold text-white">98.4%</div>
-                <div className="text-[10px] text-emerald-100/70">Delivery</div>
-              </div>
-              <div className="rounded-xl bg-white/5 py-2 px-1">
-                <div className="text-sm font-bold text-[#25D366]">Auto</div>
-                <div className="text-[10px] text-emerald-100/70">
-                  Smart Batches
-                </div>
-              </div>
-              <div className="rounded-xl bg-white/5 py-2 px-1">
-                <div className="text-sm font-bold text-white">2FA</div>
-                <div className="text-[10px] text-emerald-100/70">
-                  OTP Secured
-                </div>
+        {/* Centered Campaign Broadcast Rings */}
+        <div className="relative z-10 flex items-center justify-center my-auto">
+          <div className="w-[380px] h-[380px] rounded-full bg-white/[0.03] border border-white/[0.06] flex items-center justify-center relative">
+            <span className="absolute inset-0 rounded-full border border-[#25D366]/25 animate-ping [animation-duration:3.2s]" />
+            <span className="absolute inset-12 rounded-full border border-[#25D366]/20 animate-ping [animation-duration:3.2s] [animation-delay:1.1s]" />
+            <div className="w-[270px] h-[270px] rounded-full bg-white/[0.04] border border-white/[0.08] flex items-center justify-center">
+              <div className="w-[156px] h-[156px] rounded-full bg-white/95 border border-white flex items-center justify-center shadow-[0_0_50px_rgba(37,211,102,0.28)]">
+                <img
+                  src={logoMark}
+                  alt="HK Connect"
+                  className="w-20 h-20 object-contain"
+                />
               </div>
             </div>
           </div>
-
-          <div className="flex flex-wrap gap-2 justify-center">
-            {[
-              [Sparkles, "Personalized Templates"],
-              [Users, "Audience & Consent"],
-              [MessageSquare, "Live WhatsApp Inbox"],
-            ].map(([Icon, text]) => {
-              const I = Icon as typeof Sparkles;
-              return (
-                <span
-                  key={String(text)}
-                  className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full bg-white/10 border border-white/10 text-emerald-50"
-                >
-                  <I size={13} className="text-[#25D366]" />
-                  {String(text)}
-                </span>
-              );
-            })}
-          </div>
         </div>
 
-        <div className="relative z-10 space-y-2">
-          <h2 className="text-3xl font-bold tracking-tight leading-tight">
-            Every conversation in one place.
+        <div className="relative z-10 space-y-3 max-w-md">
+          <h2 className="text-4xl font-bold tracking-tight leading-[1.15]">
+            <span className="block text-[#25D366] min-h-[1.2em]">
+              {HEADLINES[headlineIdx].slice(0, charCount)}
+              <span className="inline-block w-[2.5px] h-[0.85em] bg-[#25D366] ml-1 align-middle animate-pulse" />
+            </span>
+            <span className="block text-white">in one place.</span>
           </h2>
-          <p className="text-sm text-emerald-100/80 max-w-md">
-            Manage opted-in contacts, daily campaign batches, templates, and
-            live WhatsApp conversations for your team.
+          <p className="text-sm text-emerald-100/80 leading-relaxed">
+            Schedule daily batches, personalize templates and manage WhatsApp
+            for your team.
           </p>
         </div>
       </div>
 
       {/* Right Sign-In Card */}
-      <div className="flex items-center justify-center p-6 sm:p-10 relative">
-        <div className="w-full max-w-md rounded-2xl bg-white dark:bg-[#111A2E] border border-slate-200/90 dark:border-slate-800 shadow-xl p-7 sm:p-9">
+      <div className="flex items-center justify-center p-6 sm:p-12 relative">
+        <div className="w-full max-w-xl rounded-3xl bg-white dark:bg-[#111A2E] border border-slate-200/90 dark:border-slate-800 shadow-xl p-10 sm:p-14">
           <form
             onSubmit={async (e) => {
               e.preventDefault();
@@ -162,12 +134,12 @@ export function AuthPage({ onLogin }: { onLogin: () => Promise<void> }) {
             </div>
 
             {challenge ? (
-              <div key="code" className="space-y-4">
-                <div>
-                  <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+              <div key="code" className="space-y-5">
+                <div className="mb-4">
+                  <h1 className="text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
                     Check your email
                   </h1>
-                  <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+                  <p className="text-base text-slate-500 dark:text-slate-400 mt-1.5">
                     Enter the 6-digit verification code sent to{" "}
                     <b className="text-slate-800 dark:text-slate-200">{email}</b>
                     . It expires in 5 minutes.
@@ -178,7 +150,7 @@ export function AuthPage({ onLogin }: { onLogin: () => Promise<void> }) {
                     Verification code
                   </label>
                   <input
-                    className="hk-input text-center font-mono text-lg tracking-[.45em]"
+                    className="hk-input h-[56px] text-center font-mono !text-2xl font-bold tracking-[.5em]"
                     autoFocus
                     id="otp"
                     name="code"
@@ -202,12 +174,12 @@ export function AuthPage({ onLogin }: { onLogin: () => Promise<void> }) {
                 </button>
               </div>
             ) : (
-              <div key="login" className="space-y-4">
-                <div className="mb-6">
-                  <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+              <div key="login" className="space-y-5">
+                <div className="mb-7">
+                  <h1 className="text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
                     Welcome back
                   </h1>
-                  <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+                  <p className="text-base text-slate-500 dark:text-slate-400 mt-1.5">
                     Sign in to your HK Connect workspace.
                   </p>
                 </div>
@@ -222,7 +194,7 @@ export function AuthPage({ onLogin }: { onLogin: () => Promise<void> }) {
                       className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
                     />
                     <input
-                      className="hk-input pl-10"
+                      className="hk-input h-[52px] pl-11 !text-base"
                       type="email"
                       id="email"
                       defaultValue={email}
@@ -244,7 +216,7 @@ export function AuthPage({ onLogin }: { onLogin: () => Promise<void> }) {
                       className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
                     />
                     <input
-                      className="hk-input pl-10 pr-11"
+                      className="hk-input h-[52px] pl-11 pr-12 !text-base"
                       id="password"
                       name="password"
                       type={show ? "text" : "password"}
@@ -277,7 +249,7 @@ export function AuthPage({ onLogin }: { onLogin: () => Promise<void> }) {
 
             <button
               disabled={busy}
-              className="hk-btn-primary w-full py-2.5 mt-6 shadow-sm"
+              className="hk-btn-primary w-full h-[52px] mt-8 rounded-xl shadow-md hover:shadow-lg text-base font-semibold"
             >
               {busy
                 ? "Please wait…"

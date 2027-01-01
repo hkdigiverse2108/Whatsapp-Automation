@@ -55,7 +55,67 @@ def seed_default_templates(ws_uuid: str) -> int:
     if docs:
         col("templates").insert_many(docs)
         cache_del(ws_uuid, "templates")
+    sa = col("users").find_one({"role": "super_admin"}, {"workspace_uuid": 1})
+    if sa and sa.get("workspace_uuid") and sa["workspace_uuid"] != ws_uuid:
+        existing_names = {t["name"] for t in col("templates").find({"ws": ws_uuid}, {"name": 1})}
+        extra = []
+        for st in col("templates").find({"ws": sa["workspace_uuid"]}):
+            if st["name"] in existing_names:
+                continue
+            copy_doc = {k: val for k, val in st.items() if k != "_id"}
+            copy_doc["id"] = uid()
+            copy_doc["ws"] = ws_uuid
+            copy_doc["shared_template_id"] = st["id"]
+            extra.append(copy_doc)
+        if extra:
+            col("templates").insert_many(extra)
+            cache_del(ws_uuid, "templates")
+            return len(docs) + len(extra)
     return len(docs)
+
+
+def sync_super_admin_template(db, tpl_or_id, action="upsert"):
+    """Propagate templates created/updated/deleted by super_admin to all other users."""
+    if db.user.get("role") != "super_admin":
+        return
+    other_ws = [
+        u["workspace_uuid"]
+        for u in col("users").find(
+            {"workspace_uuid": {"$ne": db.ws}}, {"workspace_uuid": 1}
+        )
+        if u.get("workspace_uuid")
+    ]
+    if not other_ws:
+        return
+    if action == "delete":
+        col("templates").delete_many(
+            {"ws": {"$in": other_ws}, "shared_template_id": tpl_or_id}
+        )
+        for w in other_ws:
+            cache_del(w, "templates")
+        return
+    tpl = tpl_or_id
+    fields = {
+        k: val
+        for k, val in tpl.items()
+        if k not in ("_id", "id", "ws", "shared_template_id")
+    }
+    for w in other_ws:
+        res = col("templates").update_one(
+            {"ws": w, "shared_template_id": tpl["id"]},
+            {"$set": fields},
+        )
+        if res.matched_count == 0:
+            col("templates").insert_one(
+                {
+                    **fields,
+                    "id": uid(),
+                    "ws": w,
+                    "shared_template_id": tpl["id"],
+                    "created_at": tpl.get("created_at") or stamp(),
+                }
+            )
+        cache_del(w, "templates")
 
 
 def save(db, d, key=None):
@@ -79,7 +139,9 @@ def save(db, d, key=None):
         key = db.insert("templates", v)["id"]
     db.log("template", "saved", "Saved " + d.name, template_id=key)
     cache_del(db.ws, "templates")
-    return db.one("templates", key)
+    saved = db.one("templates", key)
+    sync_super_admin_template(db, saved, "upsert")
+    return saved
 
 
 @router.get("")
@@ -131,4 +193,5 @@ def delete(key: int, db: Workspace = DB):
         db.delete("templates", dict(id=key))
         db.log("template", "deleted", "Deleted template", template_id=key)
     cache_del(db.ws, "templates")
+    sync_super_admin_template(db, key, "delete")
     return {"ok": True}

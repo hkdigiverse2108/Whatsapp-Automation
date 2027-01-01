@@ -1,6 +1,19 @@
-import { cleanQuery, matches } from "../services/search";
+import { cleanQuery } from "../services/search";
 import React, { useCallback, useEffect, useState } from "react";
-import { Activity, Filter, RefreshCw, Search } from "lucide-react";
+import {
+  Activity,
+  CalendarClock,
+  FileText,
+  Filter,
+  Megaphone,
+  MessageSquare,
+  RefreshCw,
+  Search,
+  Settings,
+  ShieldCheck,
+  Smartphone,
+  Upload,
+} from "lucide-react";
 import { api, formatDateTime } from "../services/api";
 import { EmptyState } from "../components/ui/EmptyState";
 import { Select } from "../components/ui/Select";
@@ -15,26 +28,69 @@ interface LogItem {
   created_at: string;
 }
 
+const CATEGORY_META: Record<
+  string,
+  { icon: typeof Activity; cls: string }
+> = {
+  message: {
+    icon: MessageSquare,
+    cls: "bg-emerald-50 text-emerald-700 border-emerald-200/80 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/60",
+  },
+  batch: {
+    icon: CalendarClock,
+    cls: "bg-teal-50 text-teal-700 border-teal-200/80 dark:bg-teal-950/50 dark:text-teal-300 dark:border-teal-800/60",
+  },
+  campaign: {
+    icon: Megaphone,
+    cls: "bg-indigo-50 text-indigo-700 border-indigo-200/80 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800/60",
+  },
+  template: {
+    icon: FileText,
+    cls: "bg-purple-50 text-purple-700 border-purple-200/80 dark:bg-purple-950/50 dark:text-purple-300 dark:border-purple-800/60",
+  },
+  import: {
+    icon: Upload,
+    cls: "bg-sky-50 text-sky-700 border-sky-200/80 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800/60",
+  },
+  consent: {
+    icon: ShieldCheck,
+    cls: "bg-amber-50 text-amber-700 border-amber-200/80 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/60",
+  },
+  whatsapp: {
+    icon: Smartphone,
+    cls: "bg-green-50 text-green-700 border-green-200/80 dark:bg-green-950/50 dark:text-green-300 dark:border-green-800/60",
+  },
+  settings: {
+    icon: Settings,
+    cls: "bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700",
+  },
+};
+
 export const LogsPage: React.FC<{ refreshTick: number }> = ({
   refreshTick,
 }) => {
   const [q, query] = useState("");
   const seq = React.useRef(0);
   const [logs, setLogs] = useState<LogItem[]>([]);
+  const [loading, setLoading] = useState(true);
   const [category, setCategory] = useState("all");
   const [severity, setSeverity] = useState("all");
 
   const load = useCallback(async () => {
     const n = ++seq.current;
-    const qs = new URLSearchParams({
-      search: q,
-
-      category,
-      severity,
-      limit: "200",
-    });
-    const res = await api.get<LogItem[]>(`/activity-logs?${qs}`);
-    if (n === seq.current) setLogs(res);
+    setLoading(true);
+    try {
+      const qs = new URLSearchParams({
+        search: q,
+        category,
+        severity,
+        limit: "200",
+      });
+      const res = await api.get<LogItem[]>(`/activity-logs?${qs}`);
+      if (n === seq.current) setLogs(res);
+    } finally {
+      if (n === seq.current) setLoading(false);
+    }
   }, [category, severity, q]);
 
   useEffect(() => {
@@ -52,9 +108,16 @@ export const LogsPage: React.FC<{ refreshTick: number }> = ({
           <h1>Activity log</h1>
           <p>Review workspace changes, imports and message outcomes.</p>
         </div>
-        <button type="button" onClick={load} className="hk-btn-secondary">
-          <RefreshCw className="w-4 h-4" />
-          Refresh
+        <button
+          type="button"
+          onClick={() => void load()}
+          disabled={loading}
+          className="hk-btn-secondary"
+        >
+          <RefreshCw
+            className={`w-4 h-4 ${loading ? "animate-spin text-[#128C7E]" : ""}`}
+          />
+          {loading ? "Refreshing…" : "Refresh"}
         </button>
       </div>
       <div className="hk-card p-4">
@@ -138,43 +201,75 @@ export const LogsPage: React.FC<{ refreshTick: number }> = ({
             description="System events, imports, batch runs, and masked message audit logs appear here."
           />
         ) : (
-          <div className="overflow-auto max-h-[calc(100vh-340px)]">
+          <div className="overflow-auto max-h-[calc(100vh-330px)]">
             <table className="w-full text-sm text-left">
-              <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-900 text-xs uppercase text-slate-500">
+              <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-xs uppercase text-slate-500">
                 <tr>
-                  <th className="px-4 py-3">Timestamp</th>
-                  <th className="px-4 py-3">Category</th>
-                  <th className="px-4 py-3">Severity</th>
-                  <th className="px-4 py-3">Summary (Phone numbers masked)</th>
+                  <th className="px-5 py-3.5 w-44">Category</th>
+                  <th className="px-4 py-3.5 w-36">Action</th>
+                  <th className="px-4 py-3.5 w-28">Severity</th>
+                  <th className="px-4 py-3.5">Summary (Phone numbers masked)</th>
+                  <th className="px-5 py-3.5 w-48 text-right">Timestamp</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {logs.map((l) => (
-                  <tr key={l.id}>
-                    <td className="px-4 py-3 text-xs text-slate-400 whitespace-nowrap">
-                      {formatDateTime(l.created_at)}
-                    </td>
-                    <td className="px-4 py-3 text-xs uppercase tracking-wide font-medium text-slate-600 dark:text-slate-300">
-                      {l.category}
-                    </td>
-                    <td className="px-4 py-3">
-                      <span
-                        className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-medium ${
-                          l.severity === "success"
-                            ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
-                            : l.severity === "warning"
-                              ? "bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300"
-                              : l.severity === "error"
-                                ? "bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300"
-                                : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
-                        }`}
-                      >
-                        {l.severity}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-xs">{l.summary}</td>
-                  </tr>
-                ))}
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800 pageEnter">
+                {logs.map((l) => {
+                  const meta = CATEGORY_META[l.category] || {
+                    icon: Activity,
+                    cls: "bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700",
+                  };
+                  const CatIcon = meta.icon;
+                  const sevDot =
+                    l.severity === "success"
+                      ? "bg-emerald-500"
+                      : l.severity === "warning"
+                        ? "bg-amber-500"
+                        : l.severity === "error"
+                          ? "bg-red-500"
+                          : "bg-sky-500";
+                  return (
+                    <tr
+                      key={l.id}
+                      className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
+                    >
+                      <td className="px-5 py-3.5 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-semibold uppercase tracking-wide ${meta.cls}`}
+                        >
+                          <CatIcon size={12} />
+                          {l.category}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        <span className="text-xs font-mono text-slate-600 dark:text-slate-300 capitalize">
+                          {l.action.replace(/_/g, " ")}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium capitalize ${
+                            l.severity === "success"
+                              ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+                              : l.severity === "warning"
+                                ? "bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300"
+                                : l.severity === "error"
+                                  ? "bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300"
+                                  : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                          }`}
+                        >
+                          <span className={`w-1.5 h-1.5 rounded-full ${sevDot}`} />
+                          {l.severity}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3.5 text-slate-800 dark:text-slate-200 font-medium">
+                        {l.summary}
+                      </td>
+                      <td className="px-5 py-3.5 text-xs text-slate-400 whitespace-nowrap text-right font-mono">
+                        {formatDateTime(l.created_at)}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

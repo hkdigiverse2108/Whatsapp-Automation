@@ -1891,133 +1891,280 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
         onClose={() => setEditTarget(null)}
         title={`Edit Campaign${editTarget ? ` — ${editTarget.name}` : ""}`}
         subtitle="Changes apply to campaign details, sending mode, and all pending messages."
-        maxWidth="max-w-2xl"
+        maxWidth="max-w-4xl"
       >
-        <form onSubmit={handleSaveEdit} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="hk-label">Campaign Name *</label>
-              <input
-                required
-                className="hk-input"
-                value={editForm.name}
-                onChange={(e) =>
-                  setEditForm({ ...editForm, name: e.target.value })
-                }
-              />
-            </div>
-            <div>
-              <label className="hk-label">Client Name</label>
-              <input
-                className="hk-input"
-                value={editForm.client_name}
-                onChange={(e) =>
-                  setEditForm({ ...editForm, client_name: e.target.value })
-                }
-                placeholder="Optional client name"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="hk-label">Campaign Type</label>
-              <Select
-                value={editForm.campaign_type}
-                onChange={(val) =>
-                  setEditForm({ ...editForm, campaign_type: val })
-                }
-                options={[
-                  "Customer Follow-up",
-                  "Service Update",
-                  "Appointment Reminder",
-                  "Order Update",
-                  "Product Launch",
-                  "Welcome",
-                  "Promotional",
-                ].map((t) => ({ value: t, label: t }))}
-              />
-            </div>
-            <div>
-              <label className="hk-label">Sending Mode</label>
-              <div className="inline-flex w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 p-1">
-                {(
-                  [
-                    ["manual", "Manual"],
-                    ["auto", "Auto"],
-                  ] as const
-                ).map(([mode, label]) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() =>
-                      setEditForm({ ...editForm, send_mode: mode })
+        <form onSubmit={handleSaveEdit} className="space-y-5">
+          <div className="grid grid-cols-1 lg:grid-cols-[1.3fr_1fr] gap-6 items-start">
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="hk-label">Campaign Name *</label>
+                  <input
+                    required
+                    className="hk-input"
+                    value={editForm.name}
+                    onChange={(e) =>
+                      setEditForm({ ...editForm, name: e.target.value })
                     }
-                    className={`flex-1 py-1.5 rounded-lg text-xs font-semibold transition ${
-                      editForm.send_mode === mode
-                        ? "bg-[#075E54] text-white shadow-sm"
-                        : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
-                    }`}
+                  />
+                </div>
+                <div>
+                  <label className="hk-label">Client Name</label>
+                  <input
+                    className="hk-input"
+                    value={editForm.client_name}
+                    onChange={(e) =>
+                      setEditForm({ ...editForm, client_name: e.target.value })
+                    }
+                    placeholder="Optional client name"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="hk-label">Campaign Type</label>
+                  <Select
+                    value={editForm.campaign_type}
+                    onChange={(val) =>
+                      setEditForm({ ...editForm, campaign_type: val })
+                    }
+                    options={[
+                      "Customer Follow-up",
+                      "Service Update",
+                      "Appointment Reminder",
+                      "Order Update",
+                      "Product Launch",
+                      "Welcome",
+                      "Promotional",
+                    ].map((t) => ({ value: t, label: t }))}
+                  />
+                </div>
+                <div>
+                  <label className="hk-label">Sending Mode</label>
+                  <div className="inline-flex w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 p-1">
+                    {(
+                      [
+                        ["manual", "Manual"],
+                        ["auto", "Auto"],
+                      ] as const
+                    ).map(([mode, label]) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() =>
+                          setEditForm({ ...editForm, send_mode: mode })
+                        }
+                        className={`flex-1 py-1.5 rounded-lg text-xs font-semibold transition ${
+                          editForm.send_mode === mode
+                            ? "bg-[#075E54] text-white shadow-sm"
+                            : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label className="hk-label">Description</label>
+                <textarea
+                  rows={2}
+                  className="hk-input"
+                  value={editForm.description}
+                  onChange={(e) =>
+                    setEditForm({ ...editForm, description: e.target.value })
+                  }
+                />
+              </div>
+
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                  <label className="hk-label mb-0">Message Body *</label>
+                  <div className="flex flex-wrap gap-1">
+                    {VARIABLES.map((v) => (
+                      <button
+                        key={v}
+                        type="button"
+                        onClick={() =>
+                          setEditForm({
+                            ...editForm,
+                            message_body: `${editForm.message_body} ${v}`,
+                          })
+                        }
+                        className="text-[11px] px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-[#128C7E]/15 font-mono"
+                      >
+                        {v}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <textarea
+                  required
+                  rows={4}
+                  className="hk-input font-sans"
+                  value={editForm.message_body}
+                  onChange={(e) =>
+                    setEditForm({ ...editForm, message_body: e.target.value })
+                  }
+                  placeholder="Write your WhatsApp message… Supports {{name}}, {{phone}}, {{company}}, {{city}}"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="hk-btn-secondary cursor-pointer text-xs">
+                  <Paperclip size={14} />
+                  {mediaUploading ? "Uploading…" : "Attach Image / Video / PDF"}
+                  <input
+                    hidden
+                    type="file"
+                    accept="image/jpeg,image/png,video/mp4,application/pdf"
+                    disabled={mediaUploading}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = "";
+                      if (f) {
+                        void uploadMedia(f, (res) =>
+                          setEditForm((prev) => ({
+                            ...prev,
+                            media_id: res.id,
+                            media_filename: res.filename,
+                            media_mime: res.mime,
+                          })),
+                        );
+                      }
+                    }}
+                  />
+                </label>
+                {editForm.media_filename && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                    <FileText size={13} />
+                    {editForm.media_filename}
+                    <button
+                      type="button"
+                      className="hover:text-red-500"
+                      onClick={() =>
+                        setEditForm((prev) => ({
+                          ...prev,
+                          media_id: null,
+                          media_filename: "",
+                          media_mime: "",
+                        }))
+                      }
+                    >
+                      <X size={13} />
+                    </button>
+                  </span>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={editForm.include_opt_out}
+                    onChange={(e) =>
+                      setEditForm({
+                        ...editForm,
+                        include_opt_out: e.target.checked,
+                      })
+                    }
+                  />
+                  Include opt-out line at the end of pending messages
+                </label>
+                {editForm.include_opt_out && (
+                  <input
+                    className="hk-input text-xs"
+                    value={editForm.opt_out_text}
+                    onChange={(e) =>
+                      setEditForm({ ...editForm, opt_out_text: e.target.value })
+                    }
+                  />
+                )}
+              </div>
+            </div>
+
+            {/* Mobile UI Preview */}
+            <div className="space-y-3">
+              <div className="hk-label text-center">Live message preview</div>
+              <div className="phoneMock">
+                <div className="phoneStatus">
+                  <span>WhatsApp Live</span>
+                  <span>▮▮▮ ▰ 100%</span>
+                </div>
+                <div className="phoneHead row">
+                  <span>WA</span>
+                  <div className="truncate">
+                    <b>
+                      {editForm.client_name || editForm.name || "Campaign"}
+                    </b>
+                    <small>
+                      {editForm.send_mode === "auto" ? "Auto" : "Manual"} ·
+                      Campaign Preview
+                    </small>
+                  </div>
+                </div>
+                <div className="wall screen">
+                  <div className="preview wall">
+                    <div className="bubble">
+                      {editForm.media_filename && (
+                        <b>📎 {editForm.media_filename}</b>
+                      )}
+                      <p>
+                        {(editForm.message_body || "Your message will appear here.")
+                          .replace(/\{\{\s*name\s*\}\}/gi, "Priya")
+                          .replace(/\{\{\s*phone\s*\}\}/gi, "+91 98765 43210")
+                          .replace(/\{\{\s*company\s*\}\}/gi, "HK Digiverse")
+                          .replace(/\{\{\s*city\s*\}\}/gi, "Ahmedabad")}
+                      </p>
+                      {editForm.include_opt_out && editForm.opt_out_text && (
+                        <small>{editForm.opt_out_text}</small>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 space-y-2">
+                <label className="hk-label mb-0">Send Test to My Number</label>
+                <div className="flex gap-2">
+                  <input
+                    className="hk-input flex-1 font-mono text-xs"
+                    placeholder="+919876543210"
+                    value={testPhone}
+                    onChange={(e) => setTestPhone(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    disabled={testSending}
+                    onClick={() =>
+                      void sendTestMessage(
+                        [
+                          editForm.message_body
+                            .replace(/\{\{\s*name\s*\}\}/gi, "Priya")
+                            .replace(/\{\{\s*phone\s*\}\}/gi, "+91 98765 43210")
+                            .replace(/\{\{\s*company\s*\}\}/gi, "HK Digiverse")
+                            .replace(/\{\{\s*city\s*\}\}/gi, "Ahmedabad"),
+                          editForm.include_opt_out ? editForm.opt_out_text : "",
+                        ]
+                          .filter(Boolean)
+                          .join("\n\n"),
+                        editForm.media_id,
+                      )
+                    }
+                    className="hk-btn-secondary text-xs px-3"
                   >
-                    {label}
+                    <Send size={13} />
+                    {testSending ? "Sending…" : "Test"}
                   </button>
-                ))}
+                </div>
               </div>
             </div>
           </div>
 
-          <div>
-            <label className="hk-label">Description</label>
-            <textarea
-              rows={2}
-              className="hk-input"
-              value={editForm.description}
-              onChange={(e) =>
-                setEditForm({ ...editForm, description: e.target.value })
-              }
-            />
-          </div>
-
-          <div>
-            <label className="hk-label">Message Body *</label>
-            <textarea
-              required
-              rows={4}
-              className="hk-input font-sans"
-              value={editForm.message_body}
-              onChange={(e) =>
-                setEditForm({ ...editForm, message_body: e.target.value })
-              }
-              placeholder="Write your WhatsApp message… Supports {{name}}, {{phone}}, {{company}}, {{city}}"
-            />
-          </div>
-
-          <div className="space-y-2">
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={editForm.include_opt_out}
-                onChange={(e) =>
-                  setEditForm({
-                    ...editForm,
-                    include_opt_out: e.target.checked,
-                  })
-                }
-              />
-              Include opt-out line at the end of pending messages
-            </label>
-            {editForm.include_opt_out && (
-              <input
-                className="hk-input text-xs"
-                value={editForm.opt_out_text}
-                onChange={(e) =>
-                  setEditForm({ ...editForm, opt_out_text: e.target.value })
-                }
-              />
-            )}
-          </div>
-
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
             <button
               type="button"
               onClick={() => setEditTarget(null)}
