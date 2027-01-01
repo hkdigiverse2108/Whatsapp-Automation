@@ -32,6 +32,12 @@ def disconnect(db: Session = Depends(get_db)):
     return sync(db, "disconnect")
 
 
+def _clean_utf8(v):
+    return (
+        v.encode("utf-8", "ignore").decode("utf-8") if isinstance(v, str) else v
+    )
+
+
 @router.get("/chats")
 def chats(db: Session = Depends(get_db)):
     raw_chats = cache_get(db.ws, "wa:chats")
@@ -56,7 +62,7 @@ def chats(db: Session = Depends(get_db)):
     }
     return [
         {
-            **x,
+            **{k: _clean_utf8(v) for k, v in x.items()},
             "mode": (flags.get(x["id"]) or {}).get("mode", "Human"),
             "starred": (flags.get(x["id"]) or {}).get("starred", False),
         }

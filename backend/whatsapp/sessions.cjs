@@ -106,12 +106,119 @@ async function connect(key, create = clientFor) {
     entry.qr = null;
     entry.number = c.info?.wid?.user;
     entry.name = c.info?.pushname;
+    // Pre-warm chat list in the background so Inbox opens instantaneously
+    fetchChatsFast(c)
+      .then((list) => {
+        if (Array.isArray(list)) {
+          entry.chatsCache = { at: Date.now(), data: list };
+        }
+      })
+      .catch(() => {});
   });
   c.on("disconnected", fail);
   c.on("auth_failure", fail);
   if (prev) await close(prev);
   if (entry.state !== "closing") c.initialize().catch(fail);
   return snapshot(entry);
+}
+function cleanText(val, maxLen) {
+  const s = String(val || "").replace(
+    /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g,
+    "",
+  );
+  if (!maxLen) return s;
+  return Array.from(s).slice(0, maxLen).join("");
+}
+async function fetchChatsFast(c) {
+  let list = null;
+  if (c.pupPage) {
+    try {
+      list = await c.pupPage.evaluate(() => {
+        const store = window.Store?.Chat;
+        if (!store) return null;
+        const models =
+          typeof store.getModelsArray === "function"
+            ? store.getModelsArray()
+            : store._models || [];
+        const out = [];
+        for (const chat of models) {
+          if (!chat || chat.isGroup) continue;
+          const id = chat.id?._serialized || "";
+          if (!/@(lid|c\.us)$/.test(id)) continue;
+          const user = chat.id?.user || "";
+          const server = chat.id?.server || "";
+          const lastMsg = chat.msgs?.last?.();
+          let last = "";
+          if (lastMsg) {
+            last = String(
+              lastMsg.body ||
+                lastMsg.caption ||
+                (lastMsg.type ? "[" + lastMsg.type + "]" : ""),
+            ).slice(0, 200);
+          }
+          out.push({
+            id,
+            name: String(
+              chat.formattedTitle ||
+                chat.name ||
+                chat.contact?.name ||
+                chat.contact?.pushname ||
+                user ||
+                id,
+            ),
+            phone: server === "c.us" && user ? "+" + user : "",
+            unread: Number(chat.unreadCount || 0),
+            pinned: Boolean(chat.pin),
+            at: Number(chat.t || 0),
+            last,
+          });
+        }
+        out.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.at - a.at);
+        return out.slice(0, 300);
+      });
+    } catch {}
+  }
+  if (Array.isArray(list)) {
+    return list.map((x) => ({
+      ...x,
+      name: cleanText(x.name),
+      last: cleanText(x.last, 180),
+    }));
+  }
+  const chats = await Promise.race([
+    c.getChats(),
+    new Promise((_, rej) =>
+      setTimeout(() => rej(new Error("chats_timeout")), 25000),
+    ),
+  ]);
+  return (Array.isArray(chats) ? chats : [])
+    .filter(
+      (x) =>
+        x &&
+        !x.isGroup &&
+        x.id &&
+        typeof x.id._serialized === "string" &&
+        /@(lid|c\.us)$/.test(x.id._serialized),
+    )
+    .map((x) => {
+      let last = "";
+      try {
+        last = x.lastMessage
+          ? cleanText(msg(x.lastMessage).body, 180)
+          : "";
+      } catch {}
+      return {
+        id: x.id._serialized,
+        name: cleanText(x.name || x.id.user || x.id._serialized),
+        phone: x.id.server === "c.us" && x.id.user ? "+" + x.id.user : "",
+        unread: Number(x.unreadCount || 0),
+        pinned: Boolean(x.pinned),
+        at: Number(x.timestamp || 0),
+        last,
+      };
+    })
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.at - a.at)
+    .slice(0, 300);
 }
 function snapshot(e) {
   return e
@@ -120,7 +227,7 @@ function snapshot(e) {
 }
 const msg = (m) => ({
   id: m?.id?._serialized || "",
-  body: m?.body || (m?.type ? "[" + m.type + "]" : ""),
+  body: cleanText(m?.body || (m?.type ? "[" + m.type + "]" : "")),
   out: Boolean(m?.fromMe),
   at: m?.timestamp || 0,
   ack: m?.ack ?? 0,
@@ -203,83 +310,12 @@ async function run(key, action, data = {}) {
       .sort((a, b) => a.name.localeCompare(b.name));
   }
   if (action === "chats") {
-    let list = null;
-    if (c.pupPage) {
-      try {
-        list = await c.pupPage.evaluate(() => {
-          const store = window.Store?.Chat;
-          if (!store) return null;
-          const models =
-            typeof store.getModelsArray === "function"
-              ? store.getModelsArray()
-              : store._models || [];
-          const out = [];
-          for (const chat of models) {
-            if (!chat || chat.isGroup) continue;
-            const id = chat.id?._serialized || "";
-            if (!/@(lid|c\.us)$/.test(id)) continue;
-            const user = chat.id?.user || "";
-            const server = chat.id?.server || "";
-            const lastMsg = chat.msgs?.last?.();
-            let last = "";
-            if (lastMsg) {
-              last = String(
-                lastMsg.body ||
-                  lastMsg.caption ||
-                  (lastMsg.type ? "[" + lastMsg.type + "]" : ""),
-              ).slice(0, 180);
-            }
-            out.push({
-              id,
-              name:
-                chat.formattedTitle ||
-                chat.name ||
-                chat.contact?.name ||
-                chat.contact?.pushname ||
-                user ||
-                id,
-              phone: server === "c.us" && user ? "+" + user : "",
-              unread: Number(chat.unreadCount || 0),
-              pinned: Boolean(chat.pin),
-              at: Number(chat.t || 0),
-              last,
-            });
-          }
-          out.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.at - a.at);
-          return out.slice(0, 300);
-        });
-      } catch {}
+    if (e.chatsCache && Date.now() - e.chatsCache.at < 8000) {
+      return e.chatsCache.data;
     }
-    if (Array.isArray(list)) return list;
-    const chats = await c.getChats();
-    return (Array.isArray(chats) ? chats : [])
-      .filter(
-        (x) =>
-          x &&
-          !x.isGroup &&
-          x.id &&
-          typeof x.id._serialized === "string" &&
-          /@(lid|c\.us)$/.test(x.id._serialized),
-      )
-      .map((x) => {
-        let last = "";
-        try {
-          last = x.lastMessage
-            ? String(msg(x.lastMessage).body || "").slice(0, 180)
-            : "";
-        } catch {}
-        return {
-          id: x.id._serialized,
-          name: x.name || x.id.user || x.id._serialized,
-          phone: x.id.server === "c.us" && x.id.user ? "+" + x.id.user : "",
-          unread: Number(x.unreadCount || 0),
-          pinned: Boolean(x.pinned),
-          at: Number(x.timestamp || 0),
-          last,
-        };
-      })
-      .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.at - a.at)
-      .slice(0, 400);
+    const list = await fetchChatsFast(c);
+    e.chatsCache = { at: Date.now(), data: list };
+    return list;
   }
   let id = data.chat;
   if (/^\+?\d{8,15}$/.test(id)) {

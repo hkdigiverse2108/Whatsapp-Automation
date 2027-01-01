@@ -67,7 +67,15 @@ export function InboxPage({
   const linking = ["starting", "qr", "authenticated"].includes(
     status?.state || "",
   );
-  const [chats, setChats] = useState<Chat[]>([]),
+  const chatCacheKey = `inbox-chats-${user.workspace_uuid}`;
+  const [chats, setChats] = useState<Chat[]>(() => {
+      try {
+        const raw = sessionStorage.getItem(chatCacheKey);
+        return raw ? JSON.parse(raw) : [];
+      } catch {
+        return [];
+      }
+    }),
     [loadingChats, setLoadingChats] = useState(false),
     [selected, select] = useState<Chat | null>(null),
     [filter, tab] = useState("All"),
@@ -198,7 +206,7 @@ export function InboxPage({
       const c = JSON.parse(cached);
       start(c.phone, c.name);
     }
-    setLoadingChats(true);
+    setLoadingChats((prev) => (chats.length === 0 ? true : prev));
     async function load() {
       if (busy || document.hidden) return;
       busy = true;
@@ -206,11 +214,14 @@ export function InboxPage({
         const data = await api.get<Chat[]>("/whatsapp/chats");
         if (live) {
           setChats(data);
+          try {
+            sessionStorage.setItem(chatCacheKey, JSON.stringify(data));
+          } catch {}
           star(data.filter((x) => x.starred).map((x) => x.id));
           error("");
         }
       } catch (e: any) {
-        if (live) error(e.message);
+        if (live && chats.length === 0) error(e.message);
       } finally {
         busy = false;
         if (live) setLoadingChats(false);
