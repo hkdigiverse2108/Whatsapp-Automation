@@ -72,6 +72,10 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
     [testPhone, setTestPhone] = useState(""),
     [testSending, setTestSending] = useState(false),
     [mediaUploading, setMediaUploading] = useState(false),
+    [tplPickerOpen, setTplPickerOpen] = useState(false),
+    [tplTargetIdx, setTplTargetIdx] = useState(0),
+    [activeMsgIdx, setActiveMsgIdx] = useState(0),
+    [tplSearch, setTplSearch] = useState(""),
     [issues, setIssues] = useState<{ phone: string; reason: string }[]>([]),
     [planError, planNotice] = useState(""),
     [limit, setLimit] = useState(5000),
@@ -117,6 +121,12 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
     media_id: null as number | null,
     media_filename: "",
     media_mime: "",
+    extra_messages: [] as {
+      text: string;
+      media_id: number | null;
+      media_filename: string;
+      media_mime: string;
+    }[],
   });
 
   const openEditCampaign = (c: any) => {
@@ -134,6 +144,7 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
       media_id: v.media_id ?? null,
       media_filename: v.media_filename || "",
       media_mime: v.media_mime || "",
+      extra_messages: Array.isArray(v.extra_messages) ? v.extra_messages : [],
     });
     setEditTarget(c);
   };
@@ -159,7 +170,16 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
     }
   };
 
-  const sendTestMessage = async (body: string, mediaId: number | null) => {
+  const sendTestMessage = async (
+    body: string,
+    mediaId: number | null,
+    extraMessages: {
+      text: string;
+      media_id: number | null;
+      media_filename: string;
+      media_mime: string;
+    }[] = [],
+  ) => {
     const pRes = validatePhone(testPhone, "+91");
     if (!pRes.valid) {
       notify(pRes.error || "Enter a valid mobile number.", "error");
@@ -175,8 +195,12 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
         phone: pRes.value,
         message_body: body,
         media_id: mediaId,
+        extra_messages: extraMessages,
       });
-      notify(`Test message sent to ${pRes.value}.`, "success");
+      notify(
+        `Sent ${1 + extraMessages.filter((m) => m.text.trim() || m.media_id).length} test message(s) to ${pRes.value}.`,
+        "success",
+      );
     } catch (err: any) {
       notify(err.message || "Failed to send test message", "error");
     } finally {
@@ -232,6 +256,12 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
     media_id: null as number | null,
     media_filename: "",
     media_mime: "",
+    extra_messages: [] as {
+      text: string;
+      media_id: number | null;
+      media_filename: string;
+      media_mime: string;
+    }[],
   });
 
   const loadData = useCallback(async () => {
@@ -397,6 +427,7 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
         media_id: form.media_id,
         media_filename: form.media_filename,
         media_mime: form.media_mime,
+        extra_messages: form.extra_messages,
 
         group_id:
           audienceMode === "group" && form.group_id
@@ -427,6 +458,7 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
         media_id: null,
         media_filename: "",
         media_mime: "",
+        extra_messages: [],
       }));
       setStep(1);
       if (launchImmediately) {
@@ -1097,7 +1129,7 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
             "Review & Confirm",
           ][step - 1]
         }
-        maxWidth="max-w-3xl"
+        maxWidth={step === 3 ? "max-w-4xl" : "max-w-3xl"}
       >
         {/* Stepper */}
         <div className="grid grid-cols-5 gap-1.5 mb-6">
@@ -1429,33 +1461,119 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
         )}
 
         {step === 3 && (
-          <div className="space-y-4">
+          <div className="grid grid-cols-1 lg:grid-cols-[1.35fr_1fr] gap-6 items-start">
+            <div className="space-y-4 min-w-0">
+              {/* Message Sequence Tabs (1..20) */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/50 p-2.5 space-y-2">
+                <div className="flex items-center justify-between px-1">
+                  <span className="text-[11px] font-bold uppercase tracking-wider muted">
+                    Message Sequence ({1 + form.extra_messages.length}/20)
+                  </span>
+                  {1 + form.extra_messages.length < 20 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextIdx = 1 + form.extra_messages.length;
+                        setForm((prev) => ({
+                          ...prev,
+                          extra_messages: [
+                            ...prev.extra_messages,
+                            {
+                              text: "",
+                              media_id: null,
+                              media_filename: "",
+                              media_mime: "",
+                            },
+                          ],
+                        }));
+                        setActiveMsgIdx(nextIdx);
+                      }}
+                      className="text-xs font-semibold text-emerald-600 hover:underline inline-flex items-center gap-1"
+                    >
+                      <Plus size={13} /> Add Message #{form.extra_messages.length + 2}
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                  {[
+                    { idx: 0, hasMedia: Boolean(form.media_id) },
+                    ...form.extra_messages.map((m, i) => ({
+                      idx: i + 1,
+                      hasMedia: Boolean(m.media_id),
+                    })),
+                  ].map(({ idx, hasMedia }) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => setActiveMsgIdx(idx)}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border transition-all ${
+                        activeMsgIdx === idx
+                          ? "bg-emerald-600 text-white border-emerald-600 shadow-sm"
+                          : "bg-[var(--card)] border-slate-200 dark:border-slate-700 hover:border-emerald-500/50"
+                      }`}
+                    >
+                      <span>Msg {idx + 1}</span>
+                      {hasMedia && (
+                        <Paperclip
+                          size={11}
+                          className={
+                            activeMsgIdx === idx
+                              ? "text-white"
+                              : "text-emerald-600"
+                          }
+                        />
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {activeMsgIdx === 0 ? (
+                <>
             <div>
-              <label className="hk-label">Load Saved Template (optional)</label>
-              <Select
-                value={form.template_id}
-                onChange={(id) => {
-                  const tpl = templates.find((t) => String(t.id) === id);
-                  if (tpl) {
-                    setForm({
-                      ...form,
-                      template_id: id,
-                      message_body: templateText(tpl),
-                      include_opt_out: tpl.include_opt_out,
-                      opt_out_text: tpl.opt_out_text,
-                    });
-                  } else {
-                    setForm({ ...form, template_id: "" });
-                  }
-                }}
-                options={[
-                  { value: "", label: "Custom message" },
-                  ...templates.map((t) => ({
-                    value: String(t.id),
-                    label: `${t.name} (${t.category})`,
-                  })),
-                ]}
-              />
+              <label className="hk-label">
+                Load Saved Template · Message #1 (optional)
+              </label>
+              <div className="flex items-center gap-2">
+                <div className="flex-1 min-w-0">
+                  <Select
+                    value={form.template_id}
+                    onChange={(id) => {
+                      const tpl = templates.find((t) => String(t.id) === id);
+                      if (tpl) {
+                        setForm({
+                          ...form,
+                          template_id: id,
+                          message_body: templateText(tpl),
+                          include_opt_out: tpl.include_opt_out,
+                          opt_out_text: tpl.opt_out_text,
+                        });
+                      } else {
+                        setForm({ ...form, template_id: "" });
+                      }
+                    }}
+                    options={[
+                      { value: "", label: "Custom message" },
+                      ...templates.map((t) => ({
+                        value: String(t.id),
+                        label: `${t.name} (${t.category})`,
+                      })),
+                    ]}
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTplSearch("");
+                    setTplTargetIdx(0);
+                    setTplPickerOpen(true);
+                  }}
+                  className="hk-btn-secondary text-xs shrink-0"
+                >
+                  <FileText size={14} />
+                  Browse Full Preview
+                </button>
+              </div>
             </div>
 
             <div>
@@ -1572,21 +1690,209 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
               </div>
             </div>
 
-            <div className="rounded-xl bg-[#e7f8ee] dark:bg-[#0f2c27] p-3.5 border border-[#25D366]/30">
-              <div className="text-[11px] font-semibold uppercase tracking-wide text-[#075E54] dark:text-[#25D366] mb-1">
-                Live preview{" "}
-                {recipient ? "· " + (recipient.name || recipient.phone) : ""}
-              </div>
-              {form.media_filename && (
-                <div
-                  className="text-xs font-medium text-[#075E54] dark:text-[#25D366] mb-1 truncate"
-                  title={form.media_filename}
-                >
-                  📎 {form.media_filename}
-                </div>
+            {/* Multi-Message Sequence Editor for Msg 2..20 */}
+                </>
+              ) : (
+                (() => {
+                  const exIdx = activeMsgIdx - 1;
+                  const part = form.extra_messages[exIdx];
+                  if (!part) return null;
+                  return (
+                    <div className="space-y-4">
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm font-semibold">
+                          Editing Message #{activeMsgIdx + 1}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setForm((prev) => ({
+                              ...prev,
+                              extra_messages: prev.extra_messages.filter(
+                                (_, i) => i !== exIdx,
+                              ),
+                            }));
+                            setActiveMsgIdx(Math.max(0, activeMsgIdx - 1));
+                          }}
+                          className="text-xs font-semibold text-rose-600 hover:underline inline-flex items-center gap-1"
+                        >
+                          <Trash2 size={13} /> Remove Message #{activeMsgIdx + 1}
+                        </button>
+                      </div>
+
+                      <div>
+                        <label className="hk-label">
+                          Load Saved Template · Message #{activeMsgIdx + 1}
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <div className="flex-1 min-w-0">
+                            <Select
+                              value=""
+                              onChange={(id) => {
+                                const tpl = templates.find(
+                                  (t) => String(t.id) === id,
+                                );
+                                if (tpl) {
+                                  setForm((prev) => ({
+                                    ...prev,
+                                    extra_messages: prev.extra_messages.map(
+                                      (m, i) =>
+                                        i === exIdx
+                                          ? { ...m, text: templateText(tpl) }
+                                          : m,
+                                    ),
+                                  }));
+                                }
+                              }}
+                              options={[
+                                {
+                                  value: "",
+                                  label: "Load template into this message…",
+                                },
+                                ...templates.map((t) => ({
+                                  value: String(t.id),
+                                  label: `${t.name} (${t.category})`,
+                                })),
+                              ]}
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTplSearch("");
+                              setTplTargetIdx(activeMsgIdx);
+                              setTplPickerOpen(true);
+                            }}
+                            className="hk-btn-secondary text-xs shrink-0"
+                          >
+                            <FileText size={14} />
+                            Browse Full Preview
+                          </button>
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                          <label className="hk-label mb-0">
+                            Message #{activeMsgIdx + 1} Text
+                          </label>
+                          <div className="flex flex-wrap gap-1">
+                            {VARIABLES.map((v) => (
+                              <button
+                                key={v}
+                                type="button"
+                                onClick={() =>
+                                  setForm((prev) => ({
+                                    ...prev,
+                                    extra_messages: prev.extra_messages.map(
+                                      (m, i) =>
+                                        i === exIdx
+                                          ? { ...m, text: `${m.text} ${v}` }
+                                          : m,
+                                    ),
+                                  }))
+                                }
+                                className="text-[11px] px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-[#128C7E]/15 font-mono"
+                              >
+                                {v}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <textarea
+                          rows={5}
+                          className="hk-input min-h-[120px] resize-y"
+                          value={part.text}
+                          placeholder={`Write message #${activeMsgIdx + 1} (or attach media below)…`}
+                          onChange={(e) =>
+                            setForm((prev) => ({
+                              ...prev,
+                              extra_messages: prev.extra_messages.map((m, i) =>
+                                i === exIdx ? { ...m, text: e.target.value } : m,
+                              ),
+                            }))
+                          }
+                        />
+                      </div>
+
+                      <div>
+                        <label className="hk-label">
+                          Media Attachment · Message #{activeMsgIdx + 1}
+                        </label>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="hk-btn-secondary cursor-pointer text-xs">
+                            <Paperclip size={14} />
+                            {mediaUploading
+                              ? "Uploading…"
+                              : "Attach Image / Video / PDF"}
+                            <input
+                              hidden
+                              type="file"
+                              accept="image/jpeg,image/png,video/mp4,application/pdf"
+                              disabled={mediaUploading}
+                              onChange={(e) => {
+                                const f = e.target.files?.[0];
+                                e.target.value = "";
+                                if (f) {
+                                  void uploadMedia(f, (res) =>
+                                    setForm((prev) => ({
+                                      ...prev,
+                                      extra_messages: prev.extra_messages.map(
+                                        (m, i) =>
+                                          i === exIdx
+                                            ? {
+                                                ...m,
+                                                media_id: res.id,
+                                                media_filename: res.filename,
+                                                media_mime: res.mime,
+                                              }
+                                            : m,
+                                      ),
+                                    })),
+                                  );
+                                }
+                              }}
+                            />
+                          </label>
+                          {part.media_filename && (
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 max-w-full">
+                              <FileText size={13} className="shrink-0" />
+                              <span
+                                className="truncate max-w-[220px]"
+                                title={part.media_filename}
+                              >
+                                {part.media_filename}
+                              </span>
+                              <button
+                                type="button"
+                                className="hover:text-red-500 shrink-0"
+                                onClick={() =>
+                                  setForm((prev) => ({
+                                    ...prev,
+                                    extra_messages: prev.extra_messages.map(
+                                      (m, i) =>
+                                        i === exIdx
+                                          ? {
+                                              ...m,
+                                              media_id: null,
+                                              media_filename: "",
+                                              media_mime: "",
+                                            }
+                                          : m,
+                                    ),
+                                  }))
+                                }
+                              >
+                                <X size={13} />
+                              </button>
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()
               )}
-              <p className="text-sm whitespace-pre-wrap">{renderedPreview}</p>
-            </div>
 
             <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 space-y-2">
               <label className="hk-label mb-0">
@@ -1603,13 +1909,131 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
                   type="button"
                   disabled={testSending}
                   onClick={() =>
-                    void sendTestMessage(renderedPreview, form.media_id)
+                    void sendTestMessage(
+                      renderedPreview,
+                      form.media_id,
+                      form.extra_messages.map((m) => ({
+                        ...m,
+                        text: m.text
+                          .replace(
+                            /\{\{\s*name\s*\}\}/gi,
+                            recipient?.name || "Priya",
+                          )
+                          .replace(
+                            /\{\{\s*phone\s*\}\}/gi,
+                            recipient?.phone || "+91 98765 43210",
+                          )
+                          .replace(
+                            /\{\{\s*company\s*\}\}/gi,
+                            recipient?.company || "HK Digiverse",
+                          )
+                          .replace(
+                            /\{\{\s*city\s*\}\}/gi,
+                            recipient?.city || "Ahmedabad",
+                          ),
+                      })),
+                    )
                   }
                   className="hk-btn-secondary text-xs"
                 >
                   <Send size={14} />
                   {testSending ? "Sending…" : "Send Test"}
                 </button>
+              </div>
+            </div>
+            </div>
+
+            <div className="space-y-3 min-w-0 lg:sticky lg:top-2">
+              <div className="hk-label text-center">Live message preview</div>
+              <div className="phoneMock mx-auto">
+                <div className="phoneStatus">
+                  <span>WhatsApp Live</span>
+                  <span>▮▮▮ ▰ 100%</span>
+                </div>
+                <div className="phoneHead row">
+                  <span>WA</span>
+                  <div className="truncate">
+                    <b>
+                      {recipient
+                        ? recipient.name || recipient.phone
+                        : form.client_name || form.name || "Campaign"}
+                    </b>
+                    <small>
+                      {1 +
+                        form.extra_messages.filter(
+                          (m) => m.text.trim() || m.media_id,
+                        ).length}{" "}
+                      Message(s) · Preview
+                    </small>
+                  </div>
+                </div>
+                <div className="wall screen">
+                  <div className="preview wall space-y-2">
+                    <div className="bubble max-w-full overflow-hidden">
+                      {form.media_id && form.media_mime?.startsWith("image/") ? (
+                        <img
+                          src={`/api/campaigns/media/${form.media_id}`}
+                          alt={form.media_filename}
+                          className="w-full max-h-44 object-cover rounded-lg mb-2"
+                        />
+                      ) : (
+                        form.media_filename && (
+                          <b
+                            className="block truncate max-w-full"
+                            title={form.media_filename}
+                          >
+                            📎 {form.media_filename}
+                          </b>
+                        )
+                      )}
+                      <p>{renderedPreview}</p>
+                    </div>
+                    {form.extra_messages.map((part, idx) =>
+                      part.text.trim() || part.media_id ? (
+                        <div
+                          key={idx}
+                          className="bubble max-w-full overflow-hidden"
+                        >
+                          {part.media_id &&
+                          part.media_mime?.startsWith("image/") ? (
+                            <img
+                              src={`/api/campaigns/media/${part.media_id}`}
+                              alt={part.media_filename}
+                              className="w-full max-h-36 object-cover rounded-lg mb-2"
+                            />
+                          ) : (
+                            part.media_filename && (
+                              <b className="block truncate max-w-full">
+                                📎 {part.media_filename}
+                              </b>
+                            )
+                          )}
+                          {part.text.trim() && (
+                            <p>
+                              {part.text
+                                .replace(
+                                  /\{\{\s*name\s*\}\}/gi,
+                                  recipient?.name || "Priya",
+                                )
+                                .replace(
+                                  /\{\{\s*phone\s*\}\}/gi,
+                                  recipient?.phone || "+91 98765 43210",
+                                )
+                                .replace(
+                                  /\{\{\s*company\s*\}\}/gi,
+                                  recipient?.company || "HK Digiverse",
+                                )
+                                .replace(
+                                  /\{\{\s*city\s*\}\}/gi,
+                                  recipient?.city || "Ahmedabad",
+                                )}
+                            </p>
+                          )}
+                        </div>
+                      ) : null,
+                    )}
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -2100,7 +2524,7 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
             </div>
 
             {/* Mobile UI Preview */}
-            <div className="space-y-3 min-w-0">
+            <div className="space-y-3 min-w-0 lg:sticky lg:top-2">
               <div className="hk-label text-center">Live message preview</div>
               <div className="phoneMock">
                 <div className="phoneStatus">
@@ -2122,10 +2546,22 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
                 <div className="wall screen">
                   <div className="preview wall">
                     <div className="bubble max-w-full overflow-hidden">
-                      {editForm.media_filename && (
-                        <b className="block truncate max-w-full" title={editForm.media_filename}>
-                          📎 {editForm.media_filename}
-                        </b>
+                      {editForm.media_id &&
+                      editForm.media_mime?.startsWith("image/") ? (
+                        <img
+                          src={`/api/campaigns/media/${editForm.media_id}`}
+                          alt={editForm.media_filename}
+                          className="w-full max-h-44 object-cover rounded-lg mb-2"
+                        />
+                      ) : (
+                        editForm.media_filename && (
+                          <b
+                            className="block truncate max-w-full"
+                            title={editForm.media_filename}
+                          >
+                            📎 {editForm.media_filename}
+                          </b>
+                        )
                       )}
                       <p>
                         {(editForm.message_body || "Your message will appear here.")
@@ -2218,6 +2654,103 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
         confirmLabel="Delete"
         danger
       />
+
+      {/* Full-Format Template Picker Modal */}
+      <Modal
+        open={tplPickerOpen}
+        onClose={() => setTplPickerOpen(false)}
+        title="Choose Saved Template"
+        subtitle="Preview full WhatsApp template formatting before loading it into your campaign."
+        maxWidth="max-w-4xl"
+      >
+        <div className="space-y-4">
+          <div className="relative">
+            <Search className="w-4 h-4 muted absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              className="hk-input !pl-9"
+              placeholder="Search templates by name, category, or message…"
+              value={tplSearch}
+              onChange={(e) => setTplSearch(e.target.value)}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 max-h-[60vh] overflow-y-auto pr-1">
+            {templates
+              .filter((t) => {
+                const s = tplSearch.trim().toLowerCase();
+                if (!s) return true;
+                return (
+                  t.name.toLowerCase().includes(s) ||
+                  t.category.toLowerCase().includes(s) ||
+                  templateText(t).toLowerCase().includes(s)
+                );
+              })
+              .map((tpl) => {
+                const selected = String(tpl.id) === String(form.template_id);
+                return (
+                  <div
+                    key={tpl.id}
+                    onClick={() => {
+                      if (tplTargetIdx === 0) {
+                        setForm({
+                          ...form,
+                          template_id: String(tpl.id),
+                          message_body: templateText(tpl),
+                          include_opt_out: tpl.include_opt_out,
+                          opt_out_text: tpl.opt_out_text,
+                        });
+                      } else {
+                        const exIdx = tplTargetIdx - 1;
+                        setForm((prev) => ({
+                          ...prev,
+                          extra_messages: prev.extra_messages.map((m, i) =>
+                            i === exIdx ? { ...m, text: templateText(tpl) } : m,
+                          ),
+                        }));
+                      }
+                      setTplPickerOpen(false);
+                    }}
+                    className={`rounded-2xl border p-4 cursor-pointer transition-all hover:shadow-md flex flex-col justify-between gap-3 ${
+                      selected
+                        ? "border-emerald-600 ring-2 ring-emerald-500/20 bg-emerald-50/30 dark:bg-emerald-950/20"
+                        : "border-slate-200 dark:border-slate-800 bg-[var(--card)]"
+                    }`}
+                  >
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <b className="text-sm truncate">{tpl.name}</b>
+                        <span className="pill text-[11px] shrink-0">
+                          {tpl.category}
+                        </span>
+                      </div>
+                      <div className="preview wall rounded-xl p-3">
+                        <div className="bubble max-w-full">
+                          {tpl.header && <b>{tpl.header}</b>}
+                          <p className="whitespace-pre-wrap text-xs">
+                            {tpl.body}
+                          </p>
+                          {tpl.footer && <small>{tpl.footer}</small>}
+                          {tpl.include_opt_out && (
+                            <small>{tpl.opt_out_text}</small>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex justify-end">
+                      <span
+                        className={`text-xs font-semibold ${
+                          selected ? "text-emerald-600" : "muted"
+                        }`}
+                      >
+                        {selected ? "✓ Selected" : "Click to use template →"}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 };

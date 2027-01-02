@@ -78,6 +78,13 @@ class TemplateUpdate(BaseModel):
     opt_out_text: str | None = None
 
 
+class MessagePart(BaseModel):
+    text: str = Field(default="", max_length=4096)
+    media_id: int | None = None
+    media_filename: str = Field(default="", max_length=255)
+    media_mime: str = Field(default="", max_length=120)
+
+
 class CampaignCreate(BaseModel):
     name: str
     client_name: str = Field("", max_length=150)
@@ -95,6 +102,7 @@ class CampaignCreate(BaseModel):
     media_id: int | None = None
     media_filename: str | None = None
     media_mime: str | None = None
+    extra_messages: list[MessagePart] = Field(default_factory=list, max_length=19)
     group_id: int | None = None
     contact_ids: list[int] | None = Field(None, max_length=50000)
     expected_count: int | None = Field(None, ge=1, le=50000)
@@ -112,12 +120,14 @@ class CampaignUpdate(BaseModel):
     media_id: int | None = None
     media_filename: str | None = None
     media_mime: str | None = None
+    extra_messages: list[MessagePart] = Field(default_factory=list, max_length=19)
 
 
 class TestSendRequest(BaseModel):
     phone: str = Field(min_length=5, max_length=35)
     message_body: str = Field(default="", max_length=4096)
     media_id: int | None = None
+    extra_messages: list[MessagePart] = Field(default_factory=list, max_length=19)
 
 
 class BatchPlanPreviewRequest(BaseModel):

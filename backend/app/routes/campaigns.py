@@ -1,7 +1,8 @@
-import base64
+import base64, time
 from datetime import date, timedelta
 from collections import Counter
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
+from fastapi.responses import Response
 from pymongo import UpdateOne
 from app.database import Workspace, col, get_db, uid, stamp, check, search as match
 from app.schemas import (
@@ -126,6 +127,7 @@ def make(db, d, copy=False):
         media_id=d.media_id,
         media_filename=d.media_filename,
         media_mime=d.media_mime,
+        extra_messages=[m.model_dump() for m in d.extra_messages],
     )
     batches = []
     rows = []
@@ -177,6 +179,20 @@ def make(db, d, copy=False):
                     consent_source=person["consent_source"],
                     status="pending",
                     rendered_message=message,
+                    rendered_extra_messages=[
+                        {
+                            "text": render_message_template(
+                                m.text, **data, include_opt_out=False, opt_out_text=""
+                            )
+                            if m.text.strip()
+                            else "",
+                            "media_id": m.media_id,
+                            "media_filename": m.media_filename,
+                            "media_mime": m.media_mime,
+                        }
+                        for m in d.extra_messages
+                        if m.text.strip() or m.media_id
+                    ],
                     processed_at=None,
                     confirmed_at=None,
                     error_reason="",
@@ -292,7 +308,32 @@ def update_campaign(key: int, d: CampaignUpdate, db: Workspace = DB):
             0 < len(msg) <= 4096,
             "A personalized message exceeds the 4,096 character limit.",
         )
-        updates.append((r["id"], msg))
+        updates.append(
+            (
+                r["id"],
+                msg,
+                [
+                    {
+                        "text": render_message_template(
+                            m.text,
+                            name=r["name"],
+                            phone=r["phone"],
+                            city=r["city"],
+                            company=r["company"],
+                            include_opt_out=False,
+                            opt_out_text="",
+                        )
+                        if m.text.strip()
+                        else "",
+                        "media_id": m.media_id,
+                        "media_filename": m.media_filename,
+                        "media_mime": m.media_mime,
+                    }
+                    for m in d.extra_messages
+                    if m.text.strip() or m.media_id
+                ],
+            )
+        )
     version = {
         **(c.get("message_version") or {}),
         "body": d.message_body,
@@ -301,6 +342,7 @@ def update_campaign(key: int, d: CampaignUpdate, db: Workspace = DB):
         "media_id": d.media_id,
         "media_filename": d.media_filename,
         "media_mime": d.media_mime,
+        "extra_messages": [m.model_dump() for m in d.extra_messages],
     }
     db.change(
         "campaigns",
@@ -323,8 +365,16 @@ def update_campaign(key: int, d: CampaignUpdate, db: Workspace = DB):
     if updates:
         col("rows").bulk_write(
             [
-                UpdateOne(db.scope({"id": rid}), {"$set": {"rendered_message": msg}})
-                for rid, msg in updates
+                UpdateOne(
+                    db.scope({"id": rid}),
+                    {
+                        "$set": {
+                            "rendered_message": msg,
+                            "rendered_extra_messages": ex_msgs,
+                        }
+                    },
+                )
+                for rid, msg, ex_msgs in updates
             ],
             ordered=False,
         )
@@ -649,6 +699,15 @@ def media_payload(db, media_id):
     return dict(file=m["data"], mime=m["mime"], filename=m["filename"])
 
 
+@router.get("/campaigns/media/{media_id}")
+def get_campaign_media(media_id: int, db: Workspace = DB):
+    m = db.one("media", media_id)
+    return Response(
+        content=base64.b64decode(m["data"]),
+        media_type=m.get("mime") or "application/octet-stream",
+    )
+
+
 @router.post("/campaigns/media")
 def upload_campaign_media(file: UploadFile = File(...), db: Workspace = DB):
     content = file.file.read(5 * 1024 * 1024 + 1)
@@ -697,6 +756,19 @@ def test_send(d: TestSendRequest, db: Workspace = DB):
         expectedNumber=state.get("number"),
         **extra,
     )
+    for part in d.extra_messages:
+        if not part.text.strip() and not part.media_id:
+            continue
+        time.sleep(0.8)
+        p_extra = media_payload(db, part.media_id)
+        bridge(
+            db,
+            "send",
+            chat=phone,
+            text=part.text.strip(),
+            expectedNumber=state.get("number"),
+            **p_extra,
+        )
     db.log("campaign", "test_send", f"Sent test message to {phone}")
     return dict(ok=True, phone=phone, receipt=receipt)
 
@@ -745,6 +817,19 @@ def send(key: int, db: Workspace = DB):
                 expectedNumber=state.get("number"),
                 **extra,
             )
+            for part in r.get("rendered_extra_messages") or []:
+                if not (part.get("text") or "").strip() and not part.get("media_id"):
+                    continue
+                time.sleep(0.8)
+                p_extra = media_payload(db, part.get("media_id"))
+                bridge(
+                    db,
+                    "send",
+                    chat=r["phone"],
+                    text=(part.get("text") or "").strip(),
+                    expectedNumber=state.get("number"),
+                    **p_extra,
+                )
             if (receipt.get("ack") or 0) > 0:
                 status = "confirmed_sent"
                 reason = ""
