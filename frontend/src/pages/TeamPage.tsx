@@ -469,15 +469,24 @@ function Activity({ user }: { user: Account }) {
                     </div>
                   </div>
                   <div className="wall screen">
-                    <div className="preview wall">
+                    <div className="preview wall space-y-2">
                       <div className="bubble max-w-full overflow-hidden">
-                        {c.message_version?.media_filename && (
-                          <b
-                            className="block truncate max-w-full"
-                            title={c.message_version.media_filename}
-                          >
-                            📎 {c.message_version.media_filename}
-                          </b>
+                        {c.message_version?.media_id &&
+                        c.message_version?.media_mime?.startsWith("image/") ? (
+                          <img
+                            src={`/api/campaigns/media/${c.message_version.media_id}`}
+                            alt={c.message_version.media_filename}
+                            className="w-full max-h-40 object-cover rounded-lg mb-2"
+                          />
+                        ) : (
+                          c.message_version?.media_filename && (
+                            <b
+                              className="block truncate max-w-full"
+                              title={c.message_version.media_filename}
+                            >
+                              📎 {c.message_version.media_filename}
+                            </b>
+                          )
                         )}
                         <p>{c.message_version?.body || "No message text."}</p>
                         {c.message_version?.include_opt_out &&
@@ -485,6 +494,31 @@ function Activity({ user }: { user: Account }) {
                             <small>{c.message_version.opt_out_text}</small>
                           )}
                       </div>
+                      {(c.message_version?.extra_messages || []).map(
+                        (part: any, idx: number) =>
+                          (part.text || "").trim() || part.media_id ? (
+                            <div
+                              key={idx}
+                              className="bubble max-w-full overflow-hidden"
+                            >
+                              {part.media_id &&
+                              part.media_mime?.startsWith("image/") ? (
+                                <img
+                                  src={`/api/campaigns/media/${part.media_id}`}
+                                  alt={part.media_filename}
+                                  className="w-full max-h-36 object-cover rounded-lg mb-2"
+                                />
+                              ) : (
+                                part.media_filename && (
+                                  <b className="block truncate max-w-full">
+                                    📎 {part.media_filename}
+                                  </b>
+                                )
+                              )}
+                              {part.text && <p>{part.text}</p>}
+                            </div>
+                          ) : null,
+                      )}
                     </div>
                   </div>
                 </div>

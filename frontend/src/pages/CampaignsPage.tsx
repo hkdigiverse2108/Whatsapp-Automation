@@ -73,8 +73,10 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
     [testSending, setTestSending] = useState(false),
     [mediaUploading, setMediaUploading] = useState(false),
     [tplPickerOpen, setTplPickerOpen] = useState(false),
+    [tplTargetModal, setTplTargetModal] = useState<"create" | "edit">("create"),
     [tplTargetIdx, setTplTargetIdx] = useState(0),
     [activeMsgIdx, setActiveMsgIdx] = useState(0),
+    [editMsgIdx, setEditMsgIdx] = useState(0),
     [tplSearch, setTplSearch] = useState(""),
     [issues, setIssues] = useState<{ phone: string; reason: string }[]>([]),
     [planError, planNotice] = useState(""),
@@ -146,6 +148,7 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
       media_mime: v.media_mime || "",
       extra_messages: Array.isArray(v.extra_messages) ? v.extra_messages : [],
     });
+    setEditMsgIdx(0);
     setEditTarget(c);
   };
 
@@ -1565,6 +1568,7 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
                   type="button"
                   onClick={() => {
                     setTplSearch("");
+                    setTplTargetModal("create");
                     setTplTargetIdx(0);
                     setTplPickerOpen(true);
                   }}
@@ -1760,6 +1764,7 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
                             type="button"
                             onClick={() => {
                               setTplSearch("");
+                              setTplTargetModal("create");
                               setTplTargetIdx(activeMsgIdx);
                               setTplPickerOpen(true);
                             }}
@@ -2415,112 +2420,437 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
                 />
               </div>
 
-              <div>
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
-                  <label className="hk-label mb-0">Message Body *</label>
-                  <div className="flex flex-wrap gap-1">
-                    {VARIABLES.map((v) => (
-                      <button
-                        key={v}
-                        type="button"
-                        onClick={() =>
-                          setEditForm({
-                            ...editForm,
-                            message_body: `${editForm.message_body} ${v}`,
-                          })
-                        }
-                        className="text-[11px] px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-[#128C7E]/15 font-mono"
-                      >
-                        {v}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <textarea
-                  required
-                  rows={4}
-                  className="hk-input font-sans"
-                  value={editForm.message_body}
-                  onChange={(e) =>
-                    setEditForm({ ...editForm, message_body: e.target.value })
-                  }
-                  placeholder="Write your WhatsApp message… Supports {{name}}, {{phone}}, {{company}}, {{city}}"
-                />
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <label className="hk-btn-secondary cursor-pointer text-xs">
-                  <Paperclip size={14} />
-                  {mediaUploading ? "Uploading…" : "Attach Image / Video / PDF"}
-                  <input
-                    hidden
-                    type="file"
-                    accept="image/jpeg,image/png,video/mp4,application/pdf"
-                    disabled={mediaUploading}
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      e.target.value = "";
-                      if (f) {
-                        void uploadMedia(f, (res) =>
-                          setEditForm((prev) => ({
-                            ...prev,
-                            media_id: res.id,
-                            media_filename: res.filename,
-                            media_mime: res.mime,
-                          })),
-                        );
-                      }
-                    }}
-                  />
-                </label>
-                {editForm.media_filename && (
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 max-w-full">
-                    <FileText size={13} className="shrink-0" />
-                    <span className="truncate max-w-[220px]" title={editForm.media_filename}>
-                      {editForm.media_filename}
-                    </span>
+              {/* Edit Campaign Message Sequence Tabs (1..20) */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/50 p-2.5 space-y-2">
+                <div className="flex items-center justify-between px-1">
+                  <span className="text-[11px] font-bold uppercase tracking-wider muted">
+                    Message Sequence ({1 + editForm.extra_messages.length}/20)
+                  </span>
+                  {1 + editForm.extra_messages.length < 20 && (
                     <button
                       type="button"
-                      className="hover:text-red-500 shrink-0"
-                      onClick={() =>
+                      onClick={() => {
+                        const nextIdx = 1 + editForm.extra_messages.length;
                         setEditForm((prev) => ({
                           ...prev,
-                          media_id: null,
-                          media_filename: "",
-                          media_mime: "",
-                        }))
-                      }
+                          extra_messages: [
+                            ...prev.extra_messages,
+                            {
+                              text: "",
+                              media_id: null,
+                              media_filename: "",
+                              media_mime: "",
+                            },
+                          ],
+                        }));
+                        setEditMsgIdx(nextIdx);
+                      }}
+                      className="text-xs font-semibold text-emerald-600 hover:underline inline-flex items-center gap-1"
                     >
-                      <X size={13} />
+                      <Plus size={13} /> Add Message #{editForm.extra_messages.length + 2}
                     </button>
-                  </span>
-                )}
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                  {[
+                    { idx: 0, hasMedia: Boolean(editForm.media_id) },
+                    ...editForm.extra_messages.map((m, i) => ({
+                      idx: i + 1,
+                      hasMedia: Boolean(m.media_id),
+                    })),
+                  ].map(({ idx, hasMedia }) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => setEditMsgIdx(idx)}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border transition-all ${
+                        editMsgIdx === idx
+                          ? "bg-emerald-600 text-white border-emerald-600 shadow-sm"
+                          : "bg-[var(--card)] border-slate-200 dark:border-slate-700 hover:border-emerald-500/50"
+                      }`}
+                    >
+                      <span>Msg {idx + 1}</span>
+                      {hasMedia && (
+                        <Paperclip
+                          size={11}
+                          className={
+                            editMsgIdx === idx ? "text-white" : "text-emerald-600"
+                          }
+                        />
+                      )}
+                    </button>
+                  ))}
+                </div>
               </div>
 
-              <div className="space-y-2">
-                <label className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={editForm.include_opt_out}
-                    onChange={(e) =>
-                      setEditForm({
-                        ...editForm,
-                        include_opt_out: e.target.checked,
-                      })
-                    }
-                  />
-                  Include opt-out line at the end of pending messages
-                </label>
-                {editForm.include_opt_out && (
-                  <input
-                    className="hk-input text-xs"
-                    value={editForm.opt_out_text}
-                    onChange={(e) =>
-                      setEditForm({ ...editForm, opt_out_text: e.target.value })
-                    }
-                  />
-                )}
-              </div>
+              {editMsgIdx === 0 ? (
+                <>
+                  <div>
+                    <label className="hk-label">
+                      Load Saved Template · Message #1 (optional)
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <div className="flex-1 min-w-0">
+                        <Select
+                          value=""
+                          onChange={(id) => {
+                            const tpl = templates.find(
+                              (t) => String(t.id) === id,
+                            );
+                            if (tpl) {
+                              setEditForm((prev) => ({
+                                ...prev,
+                                message_body: templateText(tpl),
+                                include_opt_out: tpl.include_opt_out,
+                                opt_out_text: tpl.opt_out_text,
+                              }));
+                            }
+                          }}
+                          options={[
+                            {
+                              value: "",
+                              label: "Load template into Message #1…",
+                            },
+                            ...templates.map((t) => ({
+                              value: String(t.id),
+                              label: `${t.name} (${t.category})`,
+                            })),
+                          ]}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTplSearch("");
+                          setTplTargetModal("edit");
+                          setTplTargetIdx(0);
+                          setTplPickerOpen(true);
+                        }}
+                        className="hk-btn-secondary text-xs shrink-0"
+                      >
+                        <FileText size={14} />
+                        Browse Full Preview
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                      <label className="hk-label mb-0">
+                        Message #1 Body *
+                      </label>
+                      <div className="flex flex-wrap gap-1">
+                        {VARIABLES.map((v) => (
+                          <button
+                            key={v}
+                            type="button"
+                            onClick={() =>
+                              setEditForm({
+                                ...editForm,
+                                message_body: `${editForm.message_body} ${v}`,
+                              })
+                            }
+                            className="text-[11px] px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-[#128C7E]/15 font-mono"
+                          >
+                            {v}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <textarea
+                      required
+                      rows={4}
+                      className="hk-input font-sans"
+                      value={editForm.message_body}
+                      onChange={(e) =>
+                        setEditForm({
+                          ...editForm,
+                          message_body: e.target.value,
+                        })
+                      }
+                      placeholder="Write your WhatsApp message… Supports {{name}}, {{phone}}, {{company}}, {{city}}"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="hk-btn-secondary cursor-pointer text-xs">
+                      <Paperclip size={14} />
+                      {mediaUploading
+                        ? "Uploading…"
+                        : "Attach Image / Video / PDF"}
+                      <input
+                        hidden
+                        type="file"
+                        accept="image/jpeg,image/png,video/mp4,application/pdf"
+                        disabled={mediaUploading}
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = "";
+                          if (f) {
+                            void uploadMedia(f, (res) =>
+                              setEditForm((prev) => ({
+                                ...prev,
+                                media_id: res.id,
+                                media_filename: res.filename,
+                                media_mime: res.mime,
+                              })),
+                            );
+                          }
+                        }}
+                      />
+                    </label>
+                    {editForm.media_filename && (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 max-w-full">
+                        <FileText size={13} className="shrink-0" />
+                        <span
+                          className="truncate max-w-[220px]"
+                          title={editForm.media_filename}
+                        >
+                          {editForm.media_filename}
+                        </span>
+                        <button
+                          type="button"
+                          className="hover:text-red-500 shrink-0"
+                          onClick={() =>
+                            setEditForm((prev) => ({
+                              ...prev,
+                              media_id: null,
+                              media_filename: "",
+                              media_mime: "",
+                            }))
+                          }
+                        >
+                          <X size={13} />
+                        </button>
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="flex items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={editForm.include_opt_out}
+                        onChange={(e) =>
+                          setEditForm({
+                            ...editForm,
+                            include_opt_out: e.target.checked,
+                          })
+                        }
+                      />
+                      Include opt-out line at the end of pending messages
+                    </label>
+                    {editForm.include_opt_out && (
+                      <input
+                        className="hk-input text-xs"
+                        value={editForm.opt_out_text}
+                        onChange={(e) =>
+                          setEditForm({
+                            ...editForm,
+                            opt_out_text: e.target.value,
+                          })
+                        }
+                      />
+                    )}
+                  </div>
+                </>
+              ) : (
+                (() => {
+                  const exIdx = editMsgIdx - 1;
+                  const part = editForm.extra_messages[exIdx];
+                  if (!part) return null;
+                  return (
+                    <div className="space-y-4">
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm font-semibold">
+                          Editing Message #{editMsgIdx + 1}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditForm((prev) => ({
+                              ...prev,
+                              extra_messages: prev.extra_messages.filter(
+                                (_, i) => i !== exIdx,
+                              ),
+                            }));
+                            setEditMsgIdx(Math.max(0, editMsgIdx - 1));
+                          }}
+                          className="text-xs font-semibold text-rose-600 hover:underline inline-flex items-center gap-1"
+                        >
+                          <Trash2 size={13} /> Remove Message #{editMsgIdx + 1}
+                        </button>
+                      </div>
+
+                      <div>
+                        <label className="hk-label">
+                          Load Saved Template · Message #{editMsgIdx + 1}
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <div className="flex-1 min-w-0">
+                            <Select
+                              value=""
+                              onChange={(id) => {
+                                const tpl = templates.find(
+                                  (t) => String(t.id) === id,
+                                );
+                                if (tpl) {
+                                  setEditForm((prev) => ({
+                                    ...prev,
+                                    extra_messages: prev.extra_messages.map(
+                                      (m, i) =>
+                                        i === exIdx
+                                          ? { ...m, text: templateText(tpl) }
+                                          : m,
+                                    ),
+                                  }));
+                                }
+                              }}
+                              options={[
+                                {
+                                  value: "",
+                                  label: "Load template into this message…",
+                                },
+                                ...templates.map((t) => ({
+                                  value: String(t.id),
+                                  label: `${t.name} (${t.category})`,
+                                })),
+                              ]}
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTplSearch("");
+                              setTplTargetModal("edit");
+                              setTplTargetIdx(editMsgIdx);
+                              setTplPickerOpen(true);
+                            }}
+                            className="hk-btn-secondary text-xs shrink-0"
+                          >
+                            <FileText size={14} />
+                            Browse Full Preview
+                          </button>
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                          <label className="hk-label mb-0">
+                            Message #{editMsgIdx + 1} Text
+                          </label>
+                          <div className="flex flex-wrap gap-1">
+                            {VARIABLES.map((v) => (
+                              <button
+                                key={v}
+                                type="button"
+                                onClick={() =>
+                                  setEditForm((prev) => ({
+                                    ...prev,
+                                    extra_messages: prev.extra_messages.map(
+                                      (m, i) =>
+                                        i === exIdx
+                                          ? { ...m, text: `${m.text} ${v}` }
+                                          : m,
+                                    ),
+                                  }))
+                                }
+                                className="text-[11px] px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-[#128C7E]/15 font-mono"
+                              >
+                                {v}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <textarea
+                          rows={4}
+                          className="hk-input font-sans"
+                          value={part.text}
+                          placeholder={`Write message #${editMsgIdx + 1} (or attach media below)…`}
+                          onChange={(e) =>
+                            setEditForm((prev) => ({
+                              ...prev,
+                              extra_messages: prev.extra_messages.map((m, i) =>
+                                i === exIdx ? { ...m, text: e.target.value } : m,
+                              ),
+                            }))
+                          }
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="hk-btn-secondary cursor-pointer text-xs">
+                          <Paperclip size={14} />
+                          {mediaUploading
+                            ? "Uploading…"
+                            : "Attach Image / Video / PDF"}
+                          <input
+                            hidden
+                            type="file"
+                            accept="image/jpeg,image/png,video/mp4,application/pdf"
+                            disabled={mediaUploading}
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              e.target.value = "";
+                              if (f) {
+                                void uploadMedia(f, (res) =>
+                                  setEditForm((prev) => ({
+                                    ...prev,
+                                    extra_messages: prev.extra_messages.map(
+                                      (m, i) =>
+                                        i === exIdx
+                                          ? {
+                                              ...m,
+                                              media_id: res.id,
+                                              media_filename: res.filename,
+                                              media_mime: res.mime,
+                                            }
+                                          : m,
+                                    ),
+                                  })),
+                                );
+                              }
+                            }}
+                          />
+                        </label>
+                        {part.media_filename && (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 max-w-full">
+                            <FileText size={13} className="shrink-0" />
+                            <span
+                              className="truncate max-w-[220px]"
+                              title={part.media_filename}
+                            >
+                              {part.media_filename}
+                            </span>
+                            <button
+                              type="button"
+                              className="hover:text-red-500 shrink-0"
+                              onClick={() =>
+                                setEditForm((prev) => ({
+                                  ...prev,
+                                  extra_messages: prev.extra_messages.map(
+                                    (m, i) =>
+                                      i === exIdx
+                                        ? {
+                                            ...m,
+                                            media_id: null,
+                                            media_filename: "",
+                                            media_mime: "",
+                                          }
+                                        : m,
+                                  ),
+                                }))
+                              }
+                            >
+                              <X size={13} />
+                            </button>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()
+              )}
             </div>
 
             {/* Mobile UI Preview */}
@@ -2544,7 +2874,7 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
                   </div>
                 </div>
                 <div className="wall screen">
-                  <div className="preview wall">
+                  <div className="preview wall space-y-2">
                     <div className="bubble max-w-full overflow-hidden">
                       {editForm.media_id &&
                       editForm.media_mime?.startsWith("image/") ? (
@@ -2574,6 +2904,44 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
                         <small>{editForm.opt_out_text}</small>
                       )}
                     </div>
+                    {editForm.extra_messages.map((part, idx) =>
+                      part.text.trim() || part.media_id ? (
+                        <div
+                          key={idx}
+                          className="bubble max-w-full overflow-hidden"
+                        >
+                          {part.media_id &&
+                          part.media_mime?.startsWith("image/") ? (
+                            <img
+                              src={`/api/campaigns/media/${part.media_id}`}
+                              alt={part.media_filename}
+                              className="w-full max-h-36 object-cover rounded-lg mb-2"
+                            />
+                          ) : (
+                            part.media_filename && (
+                              <b className="block truncate max-w-full">
+                                📎 {part.media_filename}
+                              </b>
+                            )
+                          )}
+                          {part.text.trim() && (
+                            <p>
+                              {part.text
+                                .replace(/\{\{\s*name\s*\}\}/gi, "Priya")
+                                .replace(
+                                  /\{\{\s*phone\s*\}\}/gi,
+                                  "+91 98765 43210",
+                                )
+                                .replace(
+                                  /\{\{\s*company\s*\}\}/gi,
+                                  "HK Digiverse",
+                                )
+                                .replace(/\{\{\s*city\s*\}\}/gi, "Ahmedabad")}
+                            </p>
+                          )}
+                        </div>
+                      ) : null,
+                    )}
                   </div>
                 </div>
               </div>
@@ -2603,6 +2971,14 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
                           .filter(Boolean)
                           .join("\n\n"),
                         editForm.media_id,
+                        editForm.extra_messages.map((m) => ({
+                          ...m,
+                          text: m.text
+                            .replace(/\{\{\s*name\s*\}\}/gi, "Priya")
+                            .replace(/\{\{\s*phone\s*\}\}/gi, "+91 98765 43210")
+                            .replace(/\{\{\s*company\s*\}\}/gi, "HK Digiverse")
+                            .replace(/\{\{\s*city\s*\}\}/gi, "Ahmedabad"),
+                        })),
                       )
                     }
                     className="hk-btn-secondary text-xs px-3"
@@ -2691,7 +3067,26 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
                   <div
                     key={tpl.id}
                     onClick={() => {
-                      if (tplTargetIdx === 0) {
+                      if (tplTargetModal === "edit") {
+                        if (tplTargetIdx === 0) {
+                          setEditForm((prev) => ({
+                            ...prev,
+                            message_body: templateText(tpl),
+                            include_opt_out: tpl.include_opt_out,
+                            opt_out_text: tpl.opt_out_text,
+                          }));
+                        } else {
+                          const exIdx = tplTargetIdx - 1;
+                          setEditForm((prev) => ({
+                            ...prev,
+                            extra_messages: prev.extra_messages.map((m, i) =>
+                              i === exIdx
+                                ? { ...m, text: templateText(tpl) }
+                                : m,
+                            ),
+                          }));
+                        }
+                      } else if (tplTargetIdx === 0) {
                         setForm({
                           ...form,
                           template_id: String(tpl.id),
