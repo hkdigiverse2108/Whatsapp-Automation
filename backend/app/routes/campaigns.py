@@ -94,7 +94,7 @@ def make(db, d, copy=False):
         q = {"id": {"$in": list(set(d.contact_ids))}}
     total = db.count("contacts", q)
     contacts = list(
-        db.find("contacts", {**q, "eligible": True})
+        db.find("contacts", {**q, "consent_status": {"$ne": "opted_out"}})
         .sort([("created_at", 1), ("id", 1)])
         .limit(50001)
     )
@@ -591,7 +591,13 @@ def next_row(db, b):
 
 def valid(db, r):
     return db.one(
-        "contacts", dict(id=r["contact_id"], phone=r["phone"], eligible=True), False
+        "contacts",
+        {
+            "id": r["contact_id"],
+            "phone": r["phone"],
+            "consent_status": {"$ne": "opted_out"},
+        },
+        False,
     ) and not db.one("blocked", dict(phone=r["phone"]), False)
 
 

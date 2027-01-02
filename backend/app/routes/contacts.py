@@ -588,4 +588,8 @@ def audience(db: Workspace = DB):
         "group_ids": 1,
         "city": 1,
     }
-    return list(db.find("contacts", {"eligible": True}, fields).sort("name", 1))
+    return list(
+        db.find("contacts", {"consent_status": {"$ne": "opted_out"}}, fields).sort(
+            "name", 1
+        )
+    )
