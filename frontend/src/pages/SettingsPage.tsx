@@ -200,6 +200,33 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               </div>
             </div>
           )}
+          {isSuperAdmin && (
+            <div>
+              <label className="hk-label">
+                Max Media Upload Limit (MB) — Default 20 MB
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={100}
+                className="hk-input"
+                value={form.max_media_mb ?? 20}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    max_media_mb: Math.max(
+                      1,
+                      Math.min(100, Number(e.target.value) || 20),
+                    ),
+                  })
+                }
+              />
+              <p className="text-xs muted mt-1">
+                Applies to images, videos, PDFs, and documents across campaigns,
+                bot flows, and inbox (1–100 MB).
+              </p>
+            </div>
+          )}
           <div>
             <label className="hk-label">Application Name</label>
             <input

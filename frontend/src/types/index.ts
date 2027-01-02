@@ -251,6 +251,7 @@ export interface AppSettings {
   overall_daily_limit: number;
   overall_weekly_limit?: number;
   overall_monthly_limit?: number;
+  max_media_mb?: number;
   timezone: string;
   working_days: number[];
   theme: "light" | "dark";

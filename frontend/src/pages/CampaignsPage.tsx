@@ -81,6 +81,7 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
     [issues, setIssues] = useState<{ phone: string; reason: string }[]>([]),
     [planError, planNotice] = useState(""),
     [limit, setLimit] = useState(5000),
+    [maxMediaMb, setMaxMediaMb] = useState(20),
     [today, setToday] = useState("");
   useEffect(() => {
     function find() {
@@ -281,6 +282,10 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
         api
           .get<{ items: BatchSummary[] }>(`/batches`)
           .catch(() => ({ items: [] })),
+        api
+          .get<{ max_media_mb?: number }>("/settings")
+          .then((s) => setMaxMediaMb(s.max_media_mb ?? 20))
+          .catch(() => {}),
       ]);
       setCampaigns(c);
       setGroups(g);
@@ -1642,7 +1647,8 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
 
             <div className="space-y-2">
               <label className="hk-label">
-                Media Attachment (Image, Video MP4, or PDF — optional, max 5 MB)
+                Media Attachment (Image, Video MP4, PDF, or Document — optional,
+                max {maxMediaMb} MB)
               </label>
               <div className="flex flex-wrap items-center gap-2">
                 <label className="hk-btn-secondary cursor-pointer text-xs">
@@ -1651,7 +1657,7 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
                   <input
                     hidden
                     type="file"
-                    accept="image/jpeg,image/png,video/mp4,application/pdf"
+                    accept="image/jpeg,image/png,image/webp,video/mp4,application/pdf,.doc,.docx,.xls,.xlsx,.csv,.txt"
                     disabled={mediaUploading}
                     onChange={(e) => {
                       const f = e.target.files?.[0];
@@ -1833,7 +1839,7 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
                             <input
                               hidden
                               type="file"
-                              accept="image/jpeg,image/png,video/mp4,application/pdf"
+                              accept="image/jpeg,image/png,image/webp,video/mp4,application/pdf,.doc,.docx,.xls,.xlsx,.csv,.txt"
                               disabled={mediaUploading}
                               onChange={(e) => {
                                 const f = e.target.files?.[0];
@@ -2581,7 +2587,7 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
                       <input
                         hidden
                         type="file"
-                        accept="image/jpeg,image/png,video/mp4,application/pdf"
+                        accept="image/jpeg,image/png,image/webp,video/mp4,application/pdf,.doc,.docx,.xls,.xlsx,.csv,.txt"
                         disabled={mediaUploading}
                         onChange={(e) => {
                           const f = e.target.files?.[0];
@@ -2787,7 +2793,7 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({
                           <input
                             hidden
                             type="file"
-                            accept="image/jpeg,image/png,video/mp4,application/pdf"
+                            accept="image/jpeg,image/png,image/webp,video/mp4,application/pdf,.doc,.docx,.xls,.xlsx,.csv,.txt"
                             disabled={mediaUploading}
                             onChange={(e) => {
                               const f = e.target.files?.[0];

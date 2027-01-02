@@ -15,6 +15,7 @@ from app.schemas import (
 from app.utils.phone import normalize_phone
 from app.utils.security import render_message_template, safe_filename
 from app.routes.contacts import block, export_rows
+from app.routes.settings import get_max_media_mb
 from app.services.browser_service import bridge
 
 router = APIRouter(prefix="/api")
@@ -694,50 +695,112 @@ def outcome(key: int, d: OutcomeRequest, db: Workspace = DB):
         return dict(batch=refresh(db, b), status=d.outcome)
 
 
+def _read_media_b64(db, m) -> str:
+    if not m:
+        return ""
+    if not m.get("chunked"):
+        return m.get("data") or ""
+    chunks = sorted(
+        db.find("media_chunks", {"media_id": m["id"]}),
+        key=lambda c: c.get("index", 0),
+    )
+    return "".join(c.get("data", "") for c in chunks)
+
+
 def media_payload(db, media_id):
     if not media_id:
         return {}
     m = db.one("media", media_id, False)
     if not m:
         return {}
-    return dict(file=m["data"], mime=m["mime"], filename=m["filename"])
+    return dict(file=_read_media_b64(db, m), mime=m["mime"], filename=m["filename"])
 
 
 @router.get("/campaigns/media/{media_id}")
 def get_campaign_media(media_id: int, db: Workspace = DB):
     m = db.one("media", media_id)
     return Response(
-        content=base64.b64decode(m["data"]),
+        content=base64.b64decode(_read_media_b64(db, m)),
         media_type=m.get("mime") or "application/octet-stream",
     )
 
 
+def _detect_media_mime(content: bytes, filename: str) -> str | None:
+    if content.startswith(b"%PDF-"):
+        return "application/pdf"
+    if content.startswith(b"\x89PNG"):
+        return "image/png"
+    if content.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if len(content) > 12 and content[:4] == b"RIFF" and content[8:12] == b"WEBP":
+        return "image/webp"
+    if len(content) > 12 and content[4:8] == b"ftyp":
+        return "video/mp4"
+    low = (filename or "").lower()
+    if content.startswith(b"PK\x03\x04"):
+        if low.endswith(".xlsx"):
+            return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        if low.endswith(".pptx"):
+            return "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    if content.startswith(b"\xd0\xcf\x11\xe0"):
+        return "application/vnd.ms-excel" if low.endswith(".xls") else "application/msword"
+    if low.endswith(".csv"):
+        return "text/csv"
+    if low.endswith(".txt"):
+        return "text/plain"
+    return None
+
+
 @router.post("/campaigns/media")
 def upload_campaign_media(file: UploadFile = File(...), db: Workspace = DB):
-    content = file.file.read(5 * 1024 * 1024 + 1)
-    check(bool(content) and len(content) <= 5 * 1024 * 1024, "Choose a file up to 5 MB.")
-    mime = None
-    if content.startswith(b"%PDF-"):
-        mime = "application/pdf"
-    elif content.startswith(b"\x89PNG"):
-        mime = "image/png"
-    elif content.startswith(b"\xff\xd8\xff"):
-        mime = "image/jpeg"
-    elif len(content) > 12 and content[4:8] == b"ftyp":
-        mime = "video/mp4"
-    check(mime, "Choose an Image (JPEG/PNG), Video (MP4), or PDF up to 5 MB.")
-    mid = uid()
-    name = safe_filename(file.filename)
-    db.insert(
-        "media",
-        dict(
-            id=mid,
-            filename=name,
-            mime=mime,
-            data=base64.b64encode(content).decode(),
-            created_at=stamp(),
-        ),
+    limit_mb = get_max_media_mb(db)
+    limit_bytes = limit_mb * 1024 * 1024
+    content = file.file.read(limit_bytes + 1)
+    check(
+        bool(content) and len(content) <= limit_bytes,
+        f"Choose a file up to {limit_mb} MB.",
     )
+    name = safe_filename(file.filename)
+    mime = _detect_media_mime(content, name)
+    check(mime, "Choose an Image, Video (MP4), PDF, or Document.")
+    mid = uid()
+    b64 = base64.b64encode(content).decode()
+    chunk_size = 8_000_000
+    if len(b64) <= chunk_size:
+        db.insert(
+            "media",
+            dict(
+                id=mid,
+                filename=name,
+                mime=mime,
+                chunked=False,
+                data=b64,
+                created_at=stamp(),
+            ),
+        )
+    else:
+        db.insert(
+            "media",
+            dict(
+                id=mid,
+                filename=name,
+                mime=mime,
+                chunked=True,
+                data="",
+                created_at=stamp(),
+            ),
+        )
+        for idx, start in enumerate(range(0, len(b64), chunk_size)):
+            db.insert(
+                "media_chunks",
+                dict(
+                    id=uid(),
+                    media_id=mid,
+                    index=idx,
+                    data=b64[start : start + chunk_size],
+                ),
+            )
     return dict(id=mid, filename=name, mime=mime)
 
 

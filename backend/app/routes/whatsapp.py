@@ -5,6 +5,8 @@ import httpx
 from pydantic import BaseModel, Field
 import base64
 from app.database import get_db
+from app.routes.campaigns import _detect_media_mime
+from app.routes.settings import get_max_media_mb
 from app.services.browser_service import bridge, resolve, sync
 from app.services.cache import cache_del, cache_get, cache_set
 
@@ -106,21 +108,19 @@ def send(
 ):
     data = {}
     if attachment:
-        content = attachment.file.read(5 * 1024 * 1024 + 1)
-        if not content or len(content) > 5 * 1024 * 1024:
-            raise HTTPException(422, "Choose a file up to 5 MB.")
-        types = {
-            b"%PDF-": "application/pdf",
-            b"\x89PNG": "image/png",
-            b"\xff\xd8\xff": "image/jpeg",
-        }
-        mime = next((m for sig, m in types.items() if content.startswith(sig)), None)
+        limit_mb = get_max_media_mb(db)
+        limit_bytes = limit_mb * 1024 * 1024
+        content = attachment.file.read(limit_bytes + 1)
+        if not content or len(content) > limit_bytes:
+            raise HTTPException(422, f"Choose a file up to {limit_mb} MB.")
+        fname = safe_filename(attachment.filename)
+        mime = _detect_media_mime(content, fname)
         if not mime:
-            raise HTTPException(422, "Choose a PDF, PNG or JPEG.")
+            raise HTTPException(422, "Choose an Image, Video (MP4), PDF, or Document.")
         data = dict(
             file=base64.b64encode(content).decode(),
             mime=mime,
-            filename=safe_filename(attachment.filename),
+            filename=fname,
         )
     elif not text.strip():
         raise HTTPException(422, "Enter a message.")

@@ -21,6 +21,7 @@ class Prefs(BaseModel):
     overall_daily_limit: int = Field(ge=1, le=50000)
     overall_weekly_limit: int = Field(default=3000, ge=1, le=200000)
     overall_monthly_limit: int = Field(default=10000, ge=1, le=1000000)
+    max_media_mb: int = Field(default=20, ge=1, le=100)
     timezone: str
     theme: Literal["light", "dark"]
     auto_local_backup: bool = False
@@ -59,12 +60,25 @@ def clean_logo(value: str) -> str:
         raise HTTPException(422, "Choose a PNG, JPEG or WebP logo up to 2 MB.")
 
 
+def get_max_media_mb(db: Workspace) -> int:
+    val = db.prefs.get("max_media_mb")
+    if db.user.get("role") != "super_admin":
+        sa = col("users").find_one({"role": "super_admin"}, {"prefs.max_media_mb": 1})
+        if sa and sa.get("prefs", {}).get("max_media_mb") is not None:
+            val = sa["prefs"]["max_media_mb"]
+    try:
+        return max(1, min(100, int(val if val is not None else 20)))
+    except (TypeError, ValueError):
+        return 20
+
+
 @router.get("/settings")
 def read(db: Workspace = DB):
     cached = cache_get(db.ws, "settings")
     if cached is not None:
         return cached
     prefs = dict(db.prefs)
+    prefs.setdefault("max_media_mb", 20)
     if db.user.get("role") != "super_admin":
         sa = col("users").find_one({"role": "super_admin"})
         if sa and sa.get("prefs"):
@@ -72,6 +86,8 @@ def read(db: Workspace = DB):
                 prefs["app_name"] = sa["prefs"]["app_name"]
             if sa["prefs"].get("app_logo"):
                 prefs["app_logo"] = sa["prefs"]["app_logo"]
+            if sa["prefs"].get("max_media_mb") is not None:
+                prefs["max_media_mb"] = sa["prefs"]["max_media_mb"]
     cache_set(db.ws, "settings", prefs, ttl=120)
     return prefs
 
@@ -95,6 +111,7 @@ def save(d: Prefs, db: Workspace = DB):
         payload["app_logo"] = clean_logo(d.app_logo)
     else:
         payload.pop("app_logo", None)
+        payload.pop("max_media_mb", None)
     with db.atomic():
         db.log("settings", "update", "Workspace preferences updated")
         result = write(db, **payload)

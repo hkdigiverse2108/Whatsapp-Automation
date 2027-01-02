@@ -19,7 +19,7 @@ const server = http.createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) {
       body += chunk;
-      if (body.length > 8000000) throw Error("large");
+      if (body.length > 140000000) throw Error("large");
     }
     const { workspace, action, data } = JSON.parse(body);
     res.end(JSON.stringify(await run(workspace, action, data)));

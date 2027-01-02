@@ -69,8 +69,8 @@ async def protect(request: Request, call_next):
         and request.headers.get("x-hk-request") != "1"
     ):
         return JSONResponse({"detail": "Use the HK Connect application."}, 403)
-    if int(request.headers.get("content-length", "0")) > 16 * 1024 * 1024:
-        return JSONResponse({"detail": "Upload exceeds 15 MB."}, 413)
+    if int(request.headers.get("content-length", "0")) > 105 * 1024 * 1024:
+        return JSONResponse({"detail": "Upload exceeds 100 MB."}, 413)
     response = await call_next(request)
     response.headers.update(
         {
